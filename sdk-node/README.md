@@ -60,10 +60,11 @@ les données que vous envoyez qui font le reçu (totaux et TVA calculés depuis 
 lignes). Ne comptez pas sur ITICK pour relire vos tickets. **Joignez toujours
 le ticket en PDF ou en image** dans `documentPdf` : il est joint au reçu comme
 document original, en plus des données, pas à leur place. Sans `items`, l'envoi
-est un document seul (voir plus bas). L'API n'exige pas `documentPdf`, mais on
-le demande à chaque caisse. En base64, 10 Mo décodés au plus ; formats attendus :
-PDF, JPEG, PNG ou WebP ; un fichier que le stockage ne reconnaît pas, ou ne peut
-pas ranger, n'est pas gardé, sans erreur : la réponse reste 201.
+est un document seul (voir plus bas). L'API n'exige pas `documentPdf`, mais
+ITICK le demande à chaque caisse. En mode structuré : en base64, 10 Mo décodés
+au plus ; formats attendus : PDF, JPEG, PNG ou WebP ; un fichier que le stockage
+ne reconnaît pas, ou ne peut pas ranger, n'est pas gardé, sans erreur : la
+réponse reste 201.
 
 ## Champs requis
 

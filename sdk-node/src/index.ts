@@ -7,8 +7,9 @@
  * sur ITICK pour relire ses tickets.
  * Deux formes d'envoi :
  *   - structuré : vous donnez les lignes (`items`), ITICK calcule TVA & totaux ;
- *     c'est le mode d'une caisse, et `documentPdf` peut s'y joindre comme
- *     document original, en plus des données ;
+ *     c'est le mode d'une caisse, et `documentPdf` (le ticket en PDF ou en
+ *     image, que chaque caisse doit joindre) s'y joint comme document
+ *     original, en plus des données ;
  *   - document  : un document seul, lu par OCR (PDF/image) ; hors intégration de
  *     caisse, et pas un choix égal au précédent.
  *
