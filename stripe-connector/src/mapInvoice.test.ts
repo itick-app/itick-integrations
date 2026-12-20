@@ -74,7 +74,7 @@ test('arrondi correct sur un montant non entier (2999 centimes / 1)', () => {
   assert.equal(r.items[0]?.unitPriceHt, 29.99);
 });
 
-// --- Fidélité comptable : le total transmis doit être le total encaissé -----
+// --- Fidélité comptable : le total du reçu ITICK doit être le total encaissé ---
 
 test('le total de CHAQUE ligne est reconstitué au centime, même indivisible', () => {
   // ITICK recalcule le total depuis quantity × unitPriceHt : c'est CETTE

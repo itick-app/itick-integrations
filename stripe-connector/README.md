@@ -84,15 +84,16 @@ structuré — sans elles, chaque push serait rejeté en `400 VALIDATION_ERROR`)
 ## Ce que le connecteur refuse de transmettre
 
 Le document produit par ITICK est **horodaté** (RFC3161, parfois en différé) et
-inscrit dans la piste d'audit, donc scellé. La règle de ce connecteur est donc : **mieux vaut refuser une facture
-qu'on ne sait pas représenter fidèlement que la transmettre fausse.** Aucune
+inscrit dans la piste d'audit. La règle de ce connecteur est donc : **mieux vaut
+refuser une facture qu'on ne sait pas représenter fidèlement que la transmettre
+fausse.** Aucune
 valeur n'est inventée. Un refus est journalisé en `error` avec son motif, et
 acquitté `200` à Stripe (rejouer n'y changerait rien) :
 
 | Code | Cas | Pourquoi c'est un refus |
 |---|---|---|
 | `UNSUPPORTED_CURRENCY` | `invoice.currency` ≠ `eur` | Le contrat d'ingestion ITICK **ne porte pas de devise** : une facture en USD serait transmise en euros. Et l'exposant Stripe varie (JPY/KRW 0 décimale, KWD/TND 3) : `/100` donnerait un montant faux d'un facteur 10 ou 100. |
-| `VAT_RATE_UNKNOWN` | Une ligne sans `tax_rates` exploitable et pas de `DEFAULT_VAT_RATE` | Le connecteur **n'invente pas de TVA**. Un commerçant en franchise en base se retrouverait avec une facture ITICK portant une TVA qu'il n'a jamais collectée. Posez `DEFAULT_VAT_RATE` en connaissance de cause (`0` en franchise). |
+| `VAT_RATE_UNKNOWN` | Une ligne sans `tax_rates` exploitable et pas de `DEFAULT_VAT_RATE` | Le connecteur **n'invente pas de TVA**. Un commerçant en franchise en base se retrouverait avec un document ITICK portant une TVA qu'il n'a jamais collectée. Posez `DEFAULT_VAT_RATE` en connaissance de cause (`0` en franchise). |
 | `MULTIPLE_TAX_RATES` | Plusieurs `tax_rates` sur une même ligne | Une ligne ITICK ne porte qu'un taux : n'en garder qu'un fausserait la TVA. |
 | `NEGATIVE_LINE` | Une ligne à montant négatif (prorata d'abonnement, avoir) | ITICK exige `unitPriceHt >= 0` en mode structuré ; un avoir est un **document distinct** (EN16931 `381`), hors périmètre de ce connecteur. La facture est à traiter à la main. |
 

@@ -7,8 +7,9 @@
  *
  * ⚠️ RÈGLE DE CONDUITE DE CE CONNECTEUR (2026-08-29) — le document produit par
  * ITICK est horodaté (RFC3161, parfois en différé) et inscrit dans la piste
- * d'audit, donc scellé : il vaut mieux REFUSER une facture qu'on ne sait pas
- * représenter fidèlement que la transmettre fausse. Chaque refus lève une `StripeMappingError` portant un
+ * d'audit : il vaut mieux REFUSER une facture qu'on ne sait pas représenter
+ * fidèlement que la transmettre fausse. Chaque refus lève une
+ * `StripeMappingError` portant un
  * code stable et un motif lisible ; le serveur le journalise. Aucune valeur
  * n'est inventée — en particulier aucun taux de TVA.
  *
@@ -171,7 +172,7 @@ function mapLine(
   const name = line.description ?? 'Article';
 
   // ITICK RECALCULE le total depuis `quantity × unitPriceHt` : arrondir le prix
-  // unitaire avant de multiplier faisait diverger le total transmis du montant
+  // unitaire avant de multiplier faisait diverger le total du reçu ITICK du montant
   // réellement encaissé (100,03 € pour 100,00 € encaissés sur 10000c/7), et
   // annulait même la ligne quand le prix unitaire tombait sous 0,5 centime.
   // Quand le total ne se divise pas au centime près, on regroupe la ligne :

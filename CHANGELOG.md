@@ -92,7 +92,7 @@ comptabilité fausse. Chaque refus porte un code stable et un motif journalisé.
 - **Devise** (`UNSUPPORTED_CURRENCY`) : le contrat d'ingestion ne porte pas de
   devise ; une facture non-EUR était transmise comme si c'était des euros.
 - **Arrondi** : le prix unitaire était arrondi avant multiplication, si bien que
-  le total transmis divergeait de celui de Stripe. Le montant de ligne est
+  le total du reçu ITICK divergeait de celui de Stripe. Le montant de ligne est
   désormais reconstitué au centime.
 - **Lignes négatives** (`NEGATIVE_LINE`) : un prorata d'abonnement ou un avoir
   était perdu en silence.

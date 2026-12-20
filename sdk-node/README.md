@@ -137,7 +137,7 @@ for (const r of batch.results) {
 ```
 
 Chaque item passe la même logique que la route unitaire (dédup, horodatage,
-matching). Un item en erreur **n'interrompt pas** le lot et **ne fait pas
+piste d'audit, matching). Un item en erreur **n'interrompt pas** le lot et **ne fait pas
 rejeter** `pushBatch` : lisez `results[i].status` (`'created'` | `'error'`) ;
 un item en erreur porte `error`, `message`, et selon le code `details[]`
 (`VALIDATION_ERROR`), `existingReceiptId` (`DUPLICATE_RECEIPT_DETECTED`) ou
