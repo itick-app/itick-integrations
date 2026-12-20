@@ -8,8 +8,8 @@
  * Deux formes d'envoi :
  *   - structuré : vous donnez les lignes (`items`), ITICK calcule TVA & totaux ;
  *     c'est le mode d'une caisse, et `documentPdf` (le ticket en PDF ou en
- *     image, que chaque caisse doit joindre) s'y joint comme document
- *     original, en plus des données ;
+ *     image, qu'ITICK demande à chaque caisse ; l'API ne l'exige pas) s'y joint
+ *     comme document original, en plus des données ;
  *   - document  : un document seul, lu par OCR (PDF/image) ; hors intégration de
  *     caisse, et pas un choix égal au précédent.
  *
