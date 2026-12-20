@@ -52,14 +52,28 @@ Ce bloc est extrait tel quel par la suite de tests et passe `tsc --strict`.
 La clé API (sandbox `itick_sandbox_…`, production `itick_…`) s'obtient auprès
 d'ITICK ; la sandbox n'a pas d'effet comptable.
 
+## Envoyez les données du ticket
+
+Une caisse envoie directement les données de son ticket : c'est le mode
+structuré du quickstart ci-dessus. ITICK ne lit pas le document joint : ce sont
+les données que vous envoyez qui font le reçu (totaux et TVA calculés depuis vos
+lignes). Ne comptez pas sur ITICK pour relire vos tickets. **Joignez toujours
+le ticket en PDF ou en image** dans `documentPdf` : il est joint au reçu comme
+document original, en plus des données, pas à leur place. Sans `items`, l'envoi
+est un document seul (voir plus bas). L'API n'exige pas `documentPdf`, mais
+ITICK le demande à chaque caisse. En mode structuré : en base64, 10 Mo décodés
+au plus ; formats attendus : PDF, JPEG, PNG ou WebP ; un fichier que le stockage
+ne reconnaît pas, ou ne peut pas ranger, n'est pas gardé, sans erreur : la
+réponse reste 201.
+
 ## Champs requis
 
 Le serveur détecte le mode d'après les champs envoyés (aucun champ « mode ») :
 
 | Mode | Détection | Requis | Type SDK |
 |---|---|---|---|
-| **Structuré** (recommandé) | `items` présent | `date`, `merchantSiret`, `merchantName`, `merchantEmail`, `merchantPhone`, `items` (≥ 1 ligne) | `StructuredReceipt` |
-| **Document** | `items` absent, `documentPdf` présent | `documentPdf` (base64 strict, 10 Mo décodés max) | `DocumentReceipt` |
+| **Structuré** (recommandé ; le mode d'une caisse) | `items` présent | `date`, `merchantSiret`, `merchantName`, `merchantEmail`, `merchantPhone`, `items` (≥ 1 ligne) | `StructuredReceipt` |
+| **Document** (document seul, hors intégration de caisse) | `items` absent, `documentPdf` présent | `documentPdf` (base64 strict, 10 Mo décodés max) | `DocumentReceipt` |
 | aucun des deux | — | → `400 MODE_REQUIRED` | — |
 
 Un champ requis absent → `400 VALIDATION_ERROR` avec `details[]` (`field`,
@@ -81,7 +95,13 @@ par ligne : `description`, `discount`, `sku`, `unitOfMeasure`,
 
 Les dates acceptent une chaîne ISO 8601 ou un objet `Date`.
 
-### Mode document (vous n'avez qu'un PDF ou une image)
+### Mode document (document seul, hors intégration de caisse)
+
+Ce mode n'est pas une intégration de caisse, et ce n'est pas un choix égal au
+mode structuré : ne comptez pas sur ITICK pour relire les tickets de votre
+caisse, c'est à vous d'envoyer les données. L'API accepte aussi un document
+seul, lu par OCR ; avec une clé sandbox la lecture est simulée : un essai avec un
+document seul ne montre donc pas ce que l'OCR lirait de vos tickets.
 
 ```ts
 import { readFileSync } from 'node:fs';

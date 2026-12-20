@@ -3,9 +3,15 @@
  *
  * ITICK reçoit vos reçus/tickets, les horodate (RFC3161, parfois en différé), les
  * inscrit dans la piste d'audit et les route vers le bon utilisateur final.
- * Deux façons d'envoyer :
+ * Une caisse envoie les données de son ticket (mode structuré) : ne comptez pas
+ * sur ITICK pour relire ses tickets.
+ * Deux formes d'envoi :
  *   - structuré : vous donnez les lignes (`items`), ITICK calcule TVA & totaux ;
- *   - document  : vous donnez juste un PDF/image, ITICK le lit (OCR).
+ *     c'est le mode d'une caisse, et `documentPdf` (le ticket en PDF ou en
+ *     image, qu'ITICK demande à chaque caisse ; l'API ne l'exige pas) s'y joint
+ *     comme document original, en plus des données ;
+ *   - document  : un document seul, lu par OCR (PDF/image) ; hors intégration de
+ *     caisse, et pas un choix égal au précédent.
  *
  * Les types de ce fichier sont le MIROIR du schéma public `PushReceiptRequest`
  * de l'OpenAPI ITICK (https://api.itick.fr/itick/partner/docs/spec.yml) : ce
@@ -160,7 +166,10 @@ export interface StructuredReceipt extends ReceiptCommonFields {
 
 /**
  * Mode DOCUMENT (« simple ») — `items` absent + `documentPdf` présent : ITICK
- * lit le document par OCR. Seul `documentPdf` est requis. Les autres champs
+ * lit le document par OCR. Hors intégration de caisse : une caisse envoie les
+ * données de son ticket (`StructuredReceipt`) ; ne comptez pas sur ITICK pour
+ * relire ses tickets. Avec une clé sandbox la lecture est simulée. Seul
+ * `documentPdf` est requis. Les autres champs
  * sont des indices facultatifs, prioritaires sur ce que l'OCR lit ; les champs
  * EN16931 du mode structuré ne sont PAS pris en compte ici.
  */
