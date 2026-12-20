@@ -1,8 +1,8 @@
 /**
  * @itick/ingest — SDK Node pour pousser des reçus vers ITICK.
  *
- * ITICK reçoit vos reçus/tickets, les certifie (Factur-X, RFC3161, PAF) et les
- * route vers le bon utilisateur final. Deux façons d'envoyer :
+ * ITICK reçoit vos reçus/tickets, les horodate (RFC3161, parfois en différé), les
+ * inscrit dans la piste d'audit et les route vers le bon utilisateur final. Deux façons d'envoyer :
  *   - structuré : vous donnez les lignes (`items`), ITICK calcule TVA & totaux ;
  *   - document  : vous donnez juste un PDF/image, ITICK le lit (OCR).
  *

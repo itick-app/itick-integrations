@@ -1,8 +1,8 @@
 # @itick/ingest
 
 SDK Node pour **pousser des reçus vers ITICK**. ITICK reçoit vos tickets et
-factures, les certifie (Factur-X, RFC3161, PAF) et les route vers le bon
-utilisateur final.
+factures, les horodate (RFC3161, parfois en différé), les inscrit dans la piste
+d'audit et les route vers le bon utilisateur final.
 
 Zéro dépendance (`fetch` natif, Node ≥ 18). TypeScript inclus : les types sont
 le miroir du contrat serveur — un payload que le compilateur accepte est un
@@ -136,7 +136,7 @@ for (const r of batch.results) {
 }
 ```
 
-Chaque item passe la même logique que la route unitaire (dédup, certification,
+Chaque item passe la même logique que la route unitaire (dédup, horodatage,
 matching). Un item en erreur **n'interrompt pas** le lot et **ne fait pas
 rejeter** `pushBatch` : lisez `results[i].status` (`'created'` | `'error'`) ;
 un item en erreur porte `error`, `message`, et selon le code `details[]`

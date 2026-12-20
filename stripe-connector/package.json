@@ -1,7 +1,7 @@
 {
   "name": "@itick/stripe-connector",
   "version": "0.2.0",
-  "description": "Connecteur de référence Stripe → ITICK : transfère vos factures Stripe payées vers ITICK (certification + routage au client final).",
+  "description": "Connecteur de référence Stripe → ITICK : transfère vos factures Stripe payées vers ITICK (horodatage + routage au client final).",
   "type": "module",
   "engines": { "node": ">=18" },
   "bin": { "itick-stripe-connector": "./dist/index.js" },

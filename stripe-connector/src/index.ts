@@ -32,7 +32,7 @@ function required(name: string): string {
 /**
  * Lecture STRICTE du taux par défaut. `Number.parseFloat` tronquait en silence
  * (« 5,5 » → 5, « 20% » → 20) et laissait passer NaN — un taux faux part alors
- * dans un document certifié. Ici, une valeur inexploitable arrête le service au
+ * dans un document ITICK. Ici, une valeur inexploitable arrête le service au
  * démarrage plutôt que de fausser des factures.
  */
 function optionalVatRate(name: string): number | undefined {

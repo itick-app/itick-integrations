@@ -74,11 +74,11 @@ test('arrondi correct sur un montant non entier (2999 centimes / 1)', () => {
   assert.equal(r.items[0]?.unitPriceHt, 29.99);
 });
 
-// --- Fidélité comptable : le total certifié doit être le total encaissé -----
+// --- Fidélité comptable : le total transmis doit être le total encaissé -----
 
 test('le total de CHAQUE ligne est reconstitué au centime, même indivisible', () => {
   // ITICK recalcule le total depuis quantity × unitPriceHt : c'est CETTE
-  // égalité qui doit tenir, sinon le document certifié diverge de Stripe.
+  // égalité qui doit tenir, sinon le document ITICK diverge de Stripe.
   const cases: Array<[number, number]> = [
     [10_000, 7], // 100,00 € / 7 → arrondi naïf : 100,03 €
     [1_000, 3], //   10,00 € / 3 → arrondi naïf :   9,99 €
@@ -179,7 +179,7 @@ test('plusieurs taux de TVA sur une même ligne → refus (aucun taux arbitraire
 
 // --- Devise -----------------------------------------------------------------
 
-test('devise non-EUR → facture REFUSÉE (jamais certifiée comme des euros)', () => {
+test('devise non-EUR → facture REFUSÉE (jamais transmise comme des euros)', () => {
   for (const currency of ['usd', 'jpy', 'kwd', 'gbp', '']) {
     rejects(invoice({ currency }), BASE, 'UNSUPPORTED_CURRENCY', `devise ${currency || '(vide)'}`);
   }
@@ -203,7 +203,7 @@ test('ligne négative (prorata, avoir) → facture REFUSÉE, jamais perdue en si
     }),
     BASE,
     'NEGATIVE_LINE',
-    'un prorata négatif ne peut pas être certifié en mode structuré',
+    'un prorata négatif ne peut pas être transmis en mode structuré',
   );
 });
 
