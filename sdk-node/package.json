@@ -1,7 +1,7 @@
 {
   "name": "@itick/ingest",
   "version": "0.3.0",
-  "description": "SDK Node officiel pour pousser des reçus vers ITICK (réception de factures certifiées).",
+  "description": "SDK Node officiel pour pousser des reçus vers ITICK (réception de factures horodatées).",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

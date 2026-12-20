@@ -6,9 +6,10 @@
  * `customerEmail`). Fonction PURE → testable sans réseau ni Stripe.
  *
  * ⚠️ RÈGLE DE CONDUITE DE CE CONNECTEUR (2026-08-29) — le document produit par
- * ITICK est certifié (Factur-X, RFC3161, PAF) donc scellé : il vaut mieux
- * REFUSER une facture qu'on ne sait pas représenter fidèlement que la
- * certifier faussement. Chaque refus lève une `StripeMappingError` portant un
+ * ITICK est horodaté (RFC3161, parfois en différé) et inscrit dans la piste
+ * d'audit : il vaut mieux REFUSER une facture qu'on ne sait pas représenter
+ * fidèlement que la transmettre fausse. Chaque refus lève une
+ * `StripeMappingError` portant un
  * code stable et un motif lisible ; le serveur le journalise. Aucune valeur
  * n'est inventée — en particulier aucun taux de TVA.
  *
@@ -68,7 +69,7 @@ export type StripeMappingErrorCode =
 /**
  * Levée quand la facture Stripe ne peut pas être représentée fidèlement dans
  * le contrat d'ingestion ITICK. Un refus explicite et journalisé vaut mieux
- * qu'un document certifié faux.
+ * qu'un document ITICK faux.
  */
 export class StripeMappingError extends Error {
   readonly code: StripeMappingErrorCode;
@@ -118,7 +119,7 @@ export function mapStripeInvoiceToItick(
 }
 
 /**
- * La devise Stripe était lue puis jetée : une facture en USD était certifiée
+ * La devise Stripe était lue puis jetée : une facture en USD était transmise
  * comme si c'étaient des euros, et `/100` est faux pour les devises à 0
  * décimale (JPY, KRW → ×100 d'écart) ou à 3 (KWD, TND → ×10). Le contrat
  * d'ingestion ITICK ne porte AUCUN champ devise : on ne peut pas la
@@ -131,7 +132,7 @@ function assertSupportedCurrency(invoice: StripeInvoiceLike): void {
     'UNSUPPORTED_CURRENCY',
     `devise « ${invoice.currency} » non représentable : le contrat d'ingestion ITICK ne porte pas ` +
       "de devise (les montants sont lus en euros) et l'exposant Stripe varie selon la devise. " +
-      'Certifier cette facture produirait un montant et une devise faux.',
+      'Transmettre cette facture produirait un montant et une devise faux.',
   );
 }
 
@@ -171,7 +172,7 @@ function mapLine(
   const name = line.description ?? 'Article';
 
   // ITICK RECALCULE le total depuis `quantity × unitPriceHt` : arrondir le prix
-  // unitaire avant de multiplier faisait diverger le total certifié du montant
+  // unitaire avant de multiplier faisait diverger le total du reçu ITICK du montant
   // réellement encaissé (100,03 € pour 100,00 € encaissés sur 10000c/7), et
   // annulait même la ligne quand le prix unitaire tombait sous 0,5 centime.
   // Quand le total ne se divise pas au centime près, on regroupe la ligne :
@@ -181,7 +182,7 @@ function mapLine(
       name: clampName(`${name} (× ${quantity})`),
       description: clampName(
         `Quantité Stripe : ${quantity}. Ligne regroupée : ${line.amount} centimes ne se divisent ` +
-          'pas exactement, un prix unitaire arrondi fausserait le total certifié.',
+          'pas exactement, un prix unitaire arrondi fausserait le total.',
       ),
       quantity: 1,
       unitPriceHt: round2(line.amount / 100),
@@ -200,7 +201,7 @@ function mapLine(
 /**
  * Le taux venait de `tax_rates[0].percentage`, sinon 20 % étaient FABRIQUÉS —
  * y compris pour un commerçant en franchise en base, qui se retrouvait avec un
- * document certifié portant une TVA qu'il n'a jamais collectée. Le connecteur
+ * document ITICK portant une TVA qu'il n'a jamais collectée. Le connecteur
  * n'invente plus : sans taux Stripe et sans `defaultVatRate` explicite, il
  * refuse la facture.
  */

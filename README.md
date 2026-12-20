@@ -6,8 +6,8 @@ l'API partenaire d'ITICK.
 
 Public visé : éditeurs de logiciels de caisse (POS), de facturation ou
 d'e-commerce qui veulent transmettre les documents qu'ils émettent à ITICK, qui
-les certifie (Factur-X, horodatage RFC 3161, piste d'audit fiable) et les route
-vers le client final.
+les horodate (RFC3161, parfois en différé), les inscrit dans la piste d'audit et
+les route vers le client final.
 
 **L'intégration est gratuite pour les éditeurs** : transmettre des tickets ou
 des factures à ITICK depuis votre logiciel ne coûte rien, ni à la mise en

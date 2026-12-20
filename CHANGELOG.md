@@ -74,6 +74,11 @@ d'exécution (`fetch` natif, Node ≥ 18), types TypeScript inclus.
 
 ## `@itick/stripe-connector` — [`stripe-connector/`](stripe-connector)
 
+### Non publié
+
+- La ligne de journal d'une facture refusée par le mapping dit maintenant
+  `NON TRANSMISE`. Une alerte réglée sur l'ancien texte est à mettre à jour.
+
 ### 0.2.0 — 2026-08-29
 
 **Règle posée : une facture que le connecteur ne sait pas représenter
@@ -85,14 +90,14 @@ comptabilité fausse. Chaque refus porte un code stable et un motif journalisé.
   d'office à toute ligne sans taux — y compris pour un commerçant en franchise.
   Un taux par défaut doit désormais être posé sciemment.
 - **Devise** (`UNSUPPORTED_CURRENCY`) : le contrat d'ingestion ne porte pas de
-  devise ; une facture non-EUR était certifiée comme si c'était des euros.
+  devise ; une facture non-EUR était transmise comme si c'était des euros.
 - **Arrondi** : le prix unitaire était arrondi avant multiplication, si bien que
-  le total certifié divergeait de celui de Stripe. Le montant de ligne est
+  le total du reçu ITICK divergeait de celui de Stripe. Le montant de ligne est
   désormais reconstitué au centime.
 - **Lignes négatives** (`NEGATIVE_LINE`) : un prorata d'abonnement ou un avoir
   était perdu en silence.
 - **Test et production** (`LIVEMODE_MISMATCH`) : un événement Stripe de test
-  pouvait être certifié comme une facture réelle.
+  pouvait être transmis comme une facture réelle.
 - Serveur : adresse d'écoute configurable (`127.0.0.1` par défaut), dépassement
   de taille signalé par un `413` explicite, message d'erreur constant pour un
   appelant non authentifié, et un horodatage non numérique ne neutralise plus

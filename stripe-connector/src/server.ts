@@ -2,8 +2,9 @@
  * Serveur du connecteur Stripe → ITICK.
  *
  * Un commerçant qui facture via Stripe branche ce service sur ses webhooks Stripe.
- * À chaque facture payée, la facture est mappée puis poussée vers ITICK, qui la
- * certifie et la route au client final (matching par email).
+ * À chaque facture payée, la facture est mappée puis poussée vers ITICK, qui
+ * l'horodate (RFC3161, parfois en différé), l'inscrit dans la piste d'audit et
+ * la route au client final (matching par email).
  *
  * `node:http` brut (zéro dépendance serveur) — et surtout : lecture du corps BRUT,
  * indispensable pour vérifier la signature Stripe (un framework qui re-parse le
@@ -171,7 +172,7 @@ export function createConnectorServer(config: ConnectorConfig, deps: Deps = {}):
 
     // 2 bis. Le mode de l'événement doit correspondre à celui de la clé ITICK.
     // Sans ce contrôle, un `stripe trigger invoice.paid` (livemode=false) lancé
-    // pendant que la clé de PRODUCTION est configurée fait certifier une
+    // pendant que la clé de PRODUCTION est configurée fait transmettre une
     // facture de test sous le vrai SIRET, et la route au client final.
     if (event.livemode !== expectedLivemode) {
       logger.error(
@@ -193,15 +194,15 @@ export function createConnectorServer(config: ConnectorConfig, deps: Deps = {}):
     // 3. Mapper puis pousser vers ITICK (idempotence = l'ID de l'événement Stripe).
     // Une facture que le mapping ne sait pas représenter fidèlement (devise
     // étrangère, ligne négative, TVA inconnue) est REFUSÉE ici, avec son motif :
-    // mieux vaut une facture non certifiée et journalisée qu'un document
-    // certifié faux. Rejouer n'y changerait rien → ack 200.
+    // mieux vaut une facture non transmise et journalisée qu'un document
+    // ITICK faux. Rejouer n'y changerait rien → ack 200.
     let receipt;
     try {
       receipt = mapStripeInvoiceToItick(invoice, config.mapOptions);
     } catch (err) {
       if (!(err instanceof StripeMappingError)) throw err;
       logger.error(
-        `[stripe-connector] facture ${invoice.id} NON CERTIFIÉE (${err.code}) : ${err.message} ` +
+        `[stripe-connector] facture ${invoice.id} NON TRANSMISE (${err.code}) : ${err.message} ` +
           '→ aucun reçu ITICK créé, traitement manuel requis.',
       );
       send(res, 200, { received: true, rejected: err.code, message: err.message });

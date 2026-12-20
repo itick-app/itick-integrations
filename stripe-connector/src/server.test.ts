@@ -185,7 +185,7 @@ test('événement de TEST reçu avec une clé ITICK de PRODUCTION → refusé, a
     assert.equal(res.status, 200);
     const json = (await res.json()) as { rejected: string };
     assert.equal(json.rejected, 'LIVEMODE_MISMATCH');
-    assert.equal(calls.length, 0, 'une facture de test ne doit jamais être certifiée');
+    assert.equal(calls.length, 0, 'une facture de test ne doit jamais être transmise');
   });
 });
 
@@ -213,7 +213,7 @@ test('facture non représentable (devise étrangère) → 200 motivé, aucun pus
     const json = (await res.json()) as { rejected: string; message: string };
     assert.equal(json.rejected, 'UNSUPPORTED_CURRENCY');
     assert.match(json.message, /devise/);
-    assert.equal(calls.length, 0, 'rien ne doit être certifié');
+    assert.equal(calls.length, 0, 'rien ne doit être transmis');
   });
 });
 
