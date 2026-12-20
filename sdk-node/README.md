@@ -58,10 +58,12 @@ Une caisse envoie directement les données de son ticket : c'est le mode
 structuré du quickstart ci-dessus. ITICK ne lit pas le document joint : ce sont
 les données que vous envoyez qui font le reçu (totaux et TVA calculés depuis vos
 lignes). Ne comptez pas sur ITICK pour relire vos tickets. Si votre caisse
-produit un PDF du ticket, joignez-le dans `documentPdf` : il est joint au reçu
-comme document original, en plus des données (PDF, JPEG, PNG ou WebP, en base64,
-10 Mo décodés au plus ; un autre format n'est pas gardé), pas à leur place :
-sans `items`, l'envoi est un document seul (voir plus bas).
+produit un PDF ou une image du ticket, joignez-le dans `documentPdf` : il est
+joint au reçu comme document original, en plus des données (en base64, 10 Mo
+décodés au plus ; formats attendus : PDF, JPEG, PNG ou WebP ; un fichier que le
+stockage ne reconnaît pas, ou ne peut pas ranger, n'est pas gardé, sans erreur :
+la réponse reste 201), pas à leur place : sans `items`, l'envoi est un document
+seul (voir plus bas).
 
 ## Champs requis
 
