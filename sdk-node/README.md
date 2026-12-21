@@ -18,7 +18,8 @@ Documentation de référence : [guide d'intégration](https://itick.fr/partenair
 
 - Node.js 20 ou plus récent (la CI vérifie 20 et 22) ;
 - git et npm ;
-- une clé d'essai `itick_sandbox_…`, affichée à l'écran dès
+- une clé d'essai `itick_sandbox_…`, affichée une seule fois à l'écran, après
+  la saisie du code reçu par e-mail à
   [l'inscription partenaire](https://itick.fr/partenaires/inscription) ;
 - l'accès https à `api.itick.fr`.
 
@@ -92,8 +93,8 @@ console.log(result.receiptId, result.invoiceNumber, result.totals?.totalTtc);
 ```
 
 Ce bloc est extrait tel quel par la suite de tests et passe `tsc --strict`.
-La clé API est `itick_sandbox_…` pour l'essai (affichée à l'écran dès
-l'inscription partenaire) et `itick_…` en production ; la sandbox n'a pas d'effet
+La clé API est `itick_sandbox_…` pour l'essai (affichée une seule fois à
+l'écran, après la saisie du code reçu par e-mail à l'inscription partenaire) et `itick_…` en production ; la sandbox n'a pas d'effet
 comptable.
 
 ## Envoyez les données du ticket
@@ -247,10 +248,13 @@ qui garde le corps du ticket tel quel** (même date, mêmes données) et le renv
 un `5xx`, un `429` ou un `409 IDEMPOTENCY_KEY_IN_PROGRESS` n'en sont pas une :
 rejouez).
 
-- Dans les 24 h, ce rejeu rend le reçu d'origine (`201`).
+- Dans les 24 h, ce rejeu rend la réponse d'origine (`201`).
+- Si le serveur avait répondu `5xx` après avoir enregistré le ticket, ou après
+  24 h, le rejeu rend `409 DUPLICATE_RECEIPT_DETECTED` avec
+  `existingReceiptId` : le ticket est déjà reçu, ne le renvoyez plus.
 - Un corps refait sous la même clé rend `422 IDEMPOTENCY_KEY_REUSED`.
-- Après 24 h, le même `externalId` rend `409 DUPLICATE_RECEIPT_DETECTED`, qui
-  veut dire « déjà reçu ».
+- Un refus (`4xx`) est gardé 24 h sous sa clé : un ticket corrigé après un
+  refus repart avec une nouvelle clé d'idempotence.
 
 Posez toujours `externalId`.
 

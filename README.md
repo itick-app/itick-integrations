@@ -44,7 +44,8 @@ pièges connus.
 
 1. Remplissez le formulaire d'inscription partenaire :
    <https://itick.fr/partenaires/inscription>.
-2. Votre clé `itick_sandbox_…` est affichée à l'écran dès l'inscription. La
+2. Votre clé `itick_sandbox_…` est affichée une seule fois à l'écran, après la
+   saisie du code reçu par e-mail. La
    sandbox n'a **aucun effet comptable** : rien de ce que vous y envoyez n'est
    transmis à un client final.
 3. Déposez un premier ticket d'essai avec
