@@ -1,0 +1,8 @@
+{
+  "name": "itick-ingest-exemple",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@itick/ingest": "file:.."
+  }
+}
