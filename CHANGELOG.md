@@ -14,7 +14,8 @@ Tant que les paquets sont en `0.x`, une version mineure peut casser les types.
 
 - **Un exemple à jouer** (`sdk-node/exemple/`) : il dépose un ticket d'essai,
   puis le rejoue et vérifie que le reçu est le même.
-- **Node.js 20 ou plus récent** est demandé (au lieu de 18).
+- **Node.js 20 ou plus récent** est demandé (au lieu de 18). Ce passage
+  demandera une version mineure (0.4.0) à la publication.
 - Mode d'emploi corrigé : le kit est facultatif (l'API seule suffit),
   prérequis et installation depuis le dépôt, ce que la caisse doit garder et
   rejouer, portée de `externalId` selon le mode.

@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "description": "Connecteur de référence Stripe → ITICK : transfère vos factures Stripe payées vers ITICK (horodatage + routage au client final).",
   "type": "module",
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=20" },
   "bin": { "itick-stripe-connector": "./dist/index.js" },
   "scripts": {
     "build": "tsc -p tsconfig.json",

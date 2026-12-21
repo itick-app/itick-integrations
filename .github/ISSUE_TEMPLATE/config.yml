@@ -8,7 +8,7 @@ contact_links:
     about: Points d'entrée, schémas et codes d'erreur.
   - name: Obtenir une clé sandbox
     url: https://itick.fr/partenaires/inscription
-    about: Inscription partenaire — l'intégration est gratuite pour les éditeurs.
+    about: Inscription partenaire — l'intégration est gratuite pour les éditeurs de logiciels de caisse.
   - name: Signaler une faille de sécurité
     url: https://github.com/itick-app/itick-integrations/blob/HEAD/SECURITY.md
     about: N'ouvrez pas d'issue publique — la procédure est décrite ici.

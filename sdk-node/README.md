@@ -40,6 +40,10 @@ Puis, dans le projet de la caisse :
 npm install /chemin/vers/itick-integrations/sdk-node
 ```
 
+Cette commande crée un lien vers le clone : il doit rester en place et compilé.
+Pour une copie à la place, lancez `npm pack` dans `sdk-node`, puis
+`npm install` du fichier `.tgz` produit.
+
 ## Jouer l'exemple
 
 [`exemple/depose-un-ticket.mjs`](exemple/depose-un-ticket.mjs) dépose un ticket
@@ -80,7 +84,8 @@ const result = await itick.pushReceipt(
     customerEmail: 'client@example.com',
     externalId,
   },
-  { idempotencyKey: externalId },
+  // Même clé, même corps : gardez la date du ticket pour le renvoyer.
+  { idempotencyKey: `ticket-${externalId}` },
 );
 
 console.log(result.receiptId, result.invoiceNumber, result.totals?.totalTtc);
@@ -235,12 +240,19 @@ new ItickClient({ apiKey: '…', retries: 0 }); // désactive le retry
 
 ## Ce que le kit garde : rien
 
-Après ses 3 nouvelles tentatives, l'appel échoue et le kit ne garde le ticket ni
-sur le disque ni en mémoire. **C'est la caisse qui garde le ticket** et le
-rejoue, avec le même `externalId` et la même clé d'idempotence, jusqu'à une
-réponse (une coupure, un `5xx` ou un `429` n'en sont pas une). Un
-`409 DUPLICATE_RECEIPT_DETECTED` à ce rejeu veut dire que le ticket est déjà
-reçu. Posez toujours `externalId`.
+Après ses nouvelles tentatives (3 par défaut, option `retries`), l'appel échoue
+et le kit ne garde le ticket ni sur le disque ni en mémoire. **C'est la caisse
+qui garde le corps du ticket tel quel** (même date, mêmes données) et le renvoie
+à l'identique, avec la même clé d'idempotence, jusqu'à une réponse (une coupure,
+un `5xx`, un `429` ou un `409 IDEMPOTENCY_KEY_IN_PROGRESS` n'en sont pas une :
+rejouez).
+
+- Dans les 24 h, ce rejeu rend le reçu d'origine (`201`).
+- Un corps refait sous la même clé rend `422 IDEMPOTENCY_KEY_REUSED`.
+- Après 24 h, le même `externalId` rend `409 DUPLICATE_RECEIPT_DETECTED`, qui
+  veut dire « déjà reçu ».
+
+Posez toujours `externalId`.
 
 ## Gestion des erreurs
 

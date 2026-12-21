@@ -61,14 +61,18 @@ const ticket = {
   documentPdf: petitPdfEnBase64(),
 };
 
-// La clé d'idempotence se déduit du ticket : après un redémarrage de la caisse,
-// on la retrouve à l'identique.
+// La clé d'idempotence se déduit de `externalId`, que la caisse garde avec le
+// ticket : après un redémarrage, on la retrouve à l'identique.
 const options = { idempotencyKey: `ticket-${ticket.externalId}` };
+
+// L'étape en cours, pour dire laquelle a échoué.
+let etape = 'dépôt';
+let recu;
 
 try {
   const client = new ItickClient({ apiKey });
 
-  const recu = await client.pushReceipt(ticket, options);
+  recu = await client.pushReceipt(ticket, options);
   console.log('Ticket déposé.');
   console.log('  receiptId     :', recu.receiptId);
   console.log('  invoiceNumber :', recu.invoiceNumber);
@@ -76,6 +80,7 @@ try {
 
   // Sans réponse (coupure, panne), une caisse renvoie LE MÊME ticket avec la
   // même clé d'idempotence : elle obtient le même reçu, pas un doublon.
+  etape = 'rejeu';
   const rejoue = await client.pushReceipt(ticket, options);
   if (rejoue.receiptId !== recu.receiptId) {
     console.error('Au rejeu, le reçu rendu est différent :', rejoue.receiptId);
@@ -85,14 +90,17 @@ try {
   }
 } catch (erreur) {
   if (erreur instanceof ItickIngestError) {
-    console.error('ITICK a refusé le ticket.');
+    console.error(`ITICK a refusé le ticket à l'étape « ${etape} ».`);
     console.error('  status  :', erreur.status);
     console.error('  code    :', erreur.code);
     console.error('  message :', erreur.message);
     if (erreur.details) console.error('  details :', erreur.details);
   } else {
     // Réseau coupé ou délai dépassé, même après les nouvelles tentatives.
-    console.error("L'envoi a échoué :", erreur.message);
+    console.error(`L'envoi a échoué à l'étape « ${etape} » :`, erreur.message);
+  }
+  if (etape === 'rejeu') {
+    console.error('Le dépôt, lui, a réussi (receiptId', `${recu.receiptId}).`);
   }
   process.exitCode = 1;
 }

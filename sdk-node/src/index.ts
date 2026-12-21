@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 export const SDK_VERSION = '0.3.0';
 
 // ---------------------------------------------------------------------------
-// Types de requête (miroir de POST /receipts/providers)
+// Types de requête (d'après POST /receipts/providers)
 // ---------------------------------------------------------------------------
 
 /** Moyen de paiement (enum serveur `PaymentMethod`). */

@@ -11,7 +11,7 @@ Pour autre chose qu'une correction évidente (typo, lien mort, cas de test),
 
 ## Lancer les tests
 
-Node ≥ 18. Le connecteur dépend du SDK par chemin local, donc **le SDK doit
+Node ≥ 20. Le connecteur dépend du SDK par chemin local, donc **le SDK doit
 être compilé en premier** — sinon la vérification de types du connecteur échoue.
 
 ```bash
