@@ -71,7 +71,7 @@ import { ItickClient } from '@itick/ingest';
 
 const itick = new ItickClient({ apiKey: process.env.ITICK_API_KEY! });
 
-const externalId = 'ticket-2026-08-29-0001'; // votre numéro de ticket
+const externalId = '2026-08-29-0001'; // votre numéro de ticket
 
 const result = await itick.pushReceipt(
   {
