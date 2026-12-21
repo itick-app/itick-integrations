@@ -13,16 +13,15 @@
  *   - document  : un document seul, lu par OCR (PDF/image) ; hors intégration de
  *     caisse, et pas un choix égal au précédent.
  *
- * Les types de ce fichier sont le MIROIR du schéma public `PushReceiptRequest`
- * de l'OpenAPI ITICK (https://api.itick.fr/itick/partner/docs/spec.yml) : ce
- * que le compilateur accepte, le serveur l'accepte ; ce qu'il refuse (champ
- * requis absent) produirait un `400 VALIDATION_ERROR` réel.
+ * Les types de ce fichier sont écrits à la main d'après le contrat public,
+ * le schéma `PushReceiptRequest` de l'OpenAPI ITICK
+ * (https://api.itick.fr/itick/partner/docs/spec.yml).
  *
- * Zéro dépendance : `fetch` natif (Node >= 18).
+ * Zéro dépendance : `fetch` natif (Node >= 20).
  */
 import { randomUUID } from 'node:crypto';
 
-export const SDK_VERSION = '0.2.0';
+export const SDK_VERSION = '0.3.0';
 
 // ---------------------------------------------------------------------------
 // Types de requête (miroir de POST /receipts/providers)
@@ -84,9 +83,10 @@ export interface ReceiptCommonFields {
   customerPhone?: string;
   /**
    * Votre identifiant unique de ticket/facture — LA clé d'idempotence
-   * recommandée. Déduplication scopée à votre compte et à l'environnement :
-   * un second envoi avec le même `externalId` renvoie `409
-   * DUPLICATE_RECEIPT_DETECTED` avec `existingReceiptId`. Sa présence DÉSARME
+   * recommandée. Un second envoi avec le même `externalId` renvoie `409
+   * DUPLICATE_RECEIPT_DETECTED` avec `existingReceiptId`. Portée : en mode
+   * structuré, par compte éditeur, par commerce et par environnement ; en mode
+   * document, pour tout le compte éditeur et l'environnement. Sa présence DÉSARME
    * le filet heuristique du serveur (« même commerçant, même montant, même
    * jour ») : deux ventes distinctes au même montant le même jour passent.
    * Fournissez-le toujours.
@@ -464,7 +464,7 @@ export class ItickClient {
     this.#apiKey = normalizeApiKey(options.apiKey);
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     const f = options.fetch ?? globalThis.fetch;
-    if (!f) throw new Error('ItickClient: aucun fetch disponible (Node >= 18 requis, ou passez options.fetch).');
+    if (!f) throw new Error('ItickClient: aucun fetch disponible (Node >= 20 requis, ou passez options.fetch).');
     this.fetchImpl = f;
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {

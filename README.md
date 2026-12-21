@@ -9,9 +9,12 @@ d'e-commerce qui veulent transmettre les documents qu'ils émettent à ITICK, qu
 les horodate (RFC3161, parfois en différé), les inscrit dans la piste d'audit et
 les route vers le client final.
 
-**L'intégration est gratuite pour les éditeurs** : transmettre des tickets ou
-des factures à ITICK depuis votre logiciel ne coûte rien, ni à la mise en
-service, ni à l'usage.
+**L'intégration est gratuite pour les éditeurs de logiciels de caisse** :
+transmettre vos tickets à ITICK depuis votre caisse ne coûte rien, ni à la mise
+en service, ni à l'usage.
+
+**Le kit est facultatif** : l'[API seule](https://itick.fr/partenaires/documentation)
+suffit.
 
 ## Contenu du dépôt
 
@@ -41,17 +44,18 @@ pièges connus.
 
 1. Remplissez le formulaire d'inscription partenaire :
    <https://itick.fr/partenaires/inscription>.
-2. Vous recevez une clé `itick_sandbox_…`. La sandbox n'a **aucun effet
-   comptable** : rien de ce que vous y envoyez n'est facturé ni transmis à un
-   client final.
-3. Poussez votre premier reçu en suivant le
+2. Votre clé `itick_sandbox_…` est affichée à l'écran dès l'inscription. La
+   sandbox n'a **aucun effet comptable** : rien de ce que vous y envoyez n'est
+   transmis à un client final.
+3. Déposez un premier ticket d'essai avec
+   [« Jouer l'exemple »](sdk-node/README.md#jouer-lexemple), puis reprenez le
    [quickstart du SDK](sdk-node/README.md#quickstart).
 
-Sans nouvelle de votre clé, écrivez à <partenaires@itick.fr>.
+Un souci avec votre clé ? Écrivez à <partenaires@itick.fr>.
 
 ## Travailler sur ce dépôt
 
-Node ≥ 18 (la CI vérifie sur Node 20 et 22). Le connecteur dépend du SDK par
+Node 20 ou plus récent (la CI vérifie sur Node 20 et 22). Le connecteur dépend du SDK par
 chemin local : **le SDK doit être compilé avant** que le connecteur ne
 type-vérifie.
 

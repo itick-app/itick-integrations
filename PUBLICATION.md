@@ -112,7 +112,8 @@ Adam ; elle peut être supprimée du dépôt public une fois la publication fait
       SECURITY.md promet un accusé de réception sous 5 jours ouvrés.
 - [ ] Relire la page d'accueil en se mettant à la place d'un éditeur de caisse
       qui ne connaît pas ITICK : rien n'y laisse croire qu'ITICK est une
-      plateforme immatriculée (PDP), et la gratuité de l'intégration est dite.
+      plateforme immatriculée (PDP), et la gratuité de l'intégration est dite
+      pour les éditeurs de logiciels de caisse, et pour eux seuls.
 
 ## 9. Si un jour les paquets sont publiés sur npm
 

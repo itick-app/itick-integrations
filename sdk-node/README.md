@@ -1,29 +1,62 @@
 # @itick/ingest
 
+**Ce kit est facultatif** : tout ce qu'il fait se fait aussi par
+[l'API seule](https://itick.fr/partenaires/documentation).
+
 SDK Node pour **pousser des reçus vers ITICK**. ITICK reçoit vos tickets et
 factures, les horodate (RFC3161, parfois en différé), les inscrit dans la piste
 d'audit et les route vers le bon utilisateur final.
 
-Zéro dépendance (`fetch` natif, Node ≥ 18). TypeScript inclus : les types sont
-le miroir du contrat serveur — un payload que le compilateur accepte est un
-payload que le serveur accepte.
+Zéro dépendance (`fetch` natif). TypeScript inclus : les types sont écrits à la
+main d'après le contrat public.
 
 Documentation de référence : [guide d'intégration](https://itick.fr/partenaires/documentation) ·
 [Swagger public](https://api.itick.fr/itick/partner/docs) ·
 [contrat OpenAPI brut](https://api.itick.fr/itick/partner/docs/spec.yml).
 
+## Prérequis
+
+- Node.js 20 ou plus récent (la CI vérifie 20 et 22) ;
+- git et npm ;
+- une clé d'essai `itick_sandbox_…`, affichée à l'écran dès
+  [l'inscription partenaire](https://itick.fr/partenaires/inscription) ;
+- l'accès https à `api.itick.fr`.
+
 ## Installation
 
-Le paquet n'est pas (encore) publié sur npm : installez-le depuis ce dépôt.
+Le paquet n'est pas publié sur npm : installez-le depuis ce dépôt. `dist/` n'est
+pas versionné, il faut donc le construire avant.
 
 ```bash
-# depuis votre projet, chemin relatif vers sdk-node/
-npm install file:../itick-integrations/sdk-node
+git clone https://github.com/itick-app/itick-integrations.git
+cd itick-integrations/sdk-node
+npm ci
+npm run build
 ```
 
-`dist/` n'est pas versionné : le script `prepare` du paquet le compile
-automatiquement à l'installation. Pour le construire à la main :
-`npm ci && npm run build` dans `sdk-node/`.
+Puis, dans le projet de la caisse :
+
+```bash
+npm install /chemin/vers/itick-integrations/sdk-node
+```
+
+## Jouer l'exemple
+
+[`exemple/depose-un-ticket.mjs`](exemple/depose-un-ticket.mjs) dépose un ticket
+d'essai. Une fois le SDK construit (voir « Installation »), depuis le dossier
+`itick-integrations` :
+
+```bash
+cd sdk-node/exemple
+npm install
+ITICK_API_KEY=itick_sandbox_… node depose-un-ticket.mjs
+```
+
+Il affiche `receiptId`, `invoiceNumber` et les totaux du reçu, puis renvoie le
+même ticket avec la même clé d'idempotence et vérifie que le reçu rendu est le
+même : c'est ce que doit faire une caisse restée sans réponse. En cas de refus, il
+affiche le statut, le code et le message. Il refuse toute clé qui n'est pas une
+clé d'essai, et le reçu d'essai n'arrive chez aucun client.
 
 ## Quickstart
 
@@ -34,23 +67,29 @@ import { ItickClient } from '@itick/ingest';
 
 const itick = new ItickClient({ apiKey: process.env.ITICK_API_KEY! });
 
-const result = await itick.pushReceipt({
-  date: new Date().toISOString(),
-  merchantSiret: '12345678901234',
-  merchantName: 'Le Café du Coin',
-  merchantEmail: 'contact@lecafe.fr',
-  merchantPhone: '+33100000000',
-  items: [{ name: 'Expresso', quantity: 2, unitPriceHt: 1.5, vatRate: 10 }],
-  customerEmail: 'client@example.com',
-  externalId: 'ticket-2026-08-29-0001',
-});
+const externalId = 'ticket-2026-08-29-0001'; // votre numéro de ticket
+
+const result = await itick.pushReceipt(
+  {
+    date: new Date().toISOString(),
+    merchantSiret: '73282932000074',
+    merchantName: "Commerce d'exemple",
+    merchantEmail: 'caisse@example.com',
+    merchantPhone: '+33100000000',
+    items: [{ name: 'Expresso', quantity: 2, unitPriceHt: 1.5, vatRate: 10 }],
+    customerEmail: 'client@example.com',
+    externalId,
+  },
+  { idempotencyKey: externalId },
+);
 
 console.log(result.receiptId, result.invoiceNumber, result.totals?.totalTtc);
 ```
 
 Ce bloc est extrait tel quel par la suite de tests et passe `tsc --strict`.
-La clé API (sandbox `itick_sandbox_…`, production `itick_…`) s'obtient auprès
-d'ITICK ; la sandbox n'a pas d'effet comptable.
+La clé API est `itick_sandbox_…` pour l'essai (affichée à l'écran dès
+l'inscription partenaire) et `itick_…` en production ; la sandbox n'a pas d'effet
+comptable.
 
 ## Envoyez les données du ticket
 
@@ -126,9 +165,12 @@ un brouillon).
 Deux mécanismes distincts, cumulables :
 
 1. **`externalId` — LA clé recommandée.** Votre identifiant unique de
-   ticket/facture. Déduplication scopée à votre compte et à l'environnement :
-   un second envoi du même `externalId` renvoie `409 DUPLICATE_RECEIPT_DETECTED`
-   avec `existingReceiptId`. Sa présence **désarme le filet heuristique** du
+   ticket/facture : un second envoi du même `externalId` renvoie
+   `409 DUPLICATE_RECEIPT_DETECTED` avec `existingReceiptId`. La portée dépend du
+   mode. En **mode structuré**, la référence est jugée par compte éditeur, par
+   commerce et par environnement : la même référence chez deux commerces d'un
+   même compte est acceptée. En **mode document**, elle vaut pour tout le compte
+   éditeur et l'environnement. Sa présence **désarme le filet heuristique** du
    serveur (« même commerçant, même montant, même jour ») : deux ventes
    distinctes au même montant le même jour passent. Sans `externalId`, ce filet
    s'applique. Fournissez-le toujours.
@@ -190,6 +232,15 @@ réponse rejouée, jamais un doublon. C'est ce qui rend le retry sûr.
 ```ts
 new ItickClient({ apiKey: '…', retries: 0 }); // désactive le retry
 ```
+
+## Ce que le kit garde : rien
+
+Après ses 3 nouvelles tentatives, l'appel échoue et le kit ne garde le ticket ni
+sur le disque ni en mémoire. **C'est la caisse qui garde le ticket** et le
+rejoue, avec le même `externalId` et la même clé d'idempotence, jusqu'à une
+réponse (une coupure, un `5xx` ou un `429` n'en sont pas une). Un
+`409 DUPLICATE_RECEIPT_DETECTED` à ce rejeu veut dire que le ticket est déjà
+reçu. Posez toujours `externalId`.
 
 ## Gestion des erreurs
 

@@ -10,6 +10,21 @@ Tant que les paquets sont en `0.x`, une version mineure peut casser les types.
 
 ## `@itick/ingest` — [`sdk-node/`](sdk-node)
 
+### Non publié
+
+- **Un exemple à jouer** (`sdk-node/exemple/`) : il dépose un ticket d'essai,
+  puis le rejoue et vérifie que le reçu est le même.
+- **Node.js 20 ou plus récent** est demandé (au lieu de 18).
+- Mode d'emploi corrigé : le kit est facultatif (l'API seule suffit),
+  prérequis et installation depuis le dépôt, ce que la caisse doit garder et
+  rejouer, portée de `externalId` selon le mode.
+- Les types ne sont plus présentés comme le miroir du serveur : ils sont écrits
+  à la main d'après le contrat public.
+- La version annoncée par le SDK (`SDK_VERSION`, en-tête `User-Agent`) est
+  alignée sur celle du paquet, 0.3.0.
+- Page d'accueil du dépôt : la gratuité de l'intégration est dite pour les
+  éditeurs de logiciels de caisse.
+
 ### 0.3.0 — 2026-08-29
 
 Durcissement de sécurité avant la publication du dépôt. **Deux changements de
