@@ -180,14 +180,8 @@ export interface DocumentReceipt extends ReceiptCommonFields {
   documentPdf: string;
   /** Interdit : la présence de `items` bascule en mode structuré. */
   items?: never;
-  /** Indice OCR : SIRET du commerçant. */
-  merchantSiret?: string;
   /** Indice OCR : nom du commerçant. */
   merchantName?: string;
-  /** Indice OCR : e-mail du commerçant. */
-  merchantEmail?: string;
-  /** Indice OCR : téléphone du commerçant. */
-  merchantPhone?: string;
   /** Indice OCR : date du reçu. */
   date?: DateInput;
   /**
@@ -293,7 +287,7 @@ export interface BatchItemError {
   /** `DUPLICATE_RECEIPT_DETECTED`. */
   existingReceiptId?: string;
   /** `DOCUMENT_UNREADABLE` avec indice `totalTtc` : brouillon minimal créé. */
-  receiptId?: string | null;
+  receiptId?: string;
   matched?: boolean;
 }
 
@@ -320,7 +314,7 @@ export interface ItickErrorBody {
   message?: string;
   details?: unknown;
   existingReceiptId?: string;
-  receiptId?: string | null;
+  receiptId?: string;
   /** Identifiant de la requête (en-tête `X-Request-Id`), à donner au support. */
   requestId?: string;
   /** La page de ce code d'erreur. */
@@ -354,6 +348,10 @@ export class ItickIngestError extends Error {
   readonly existingReceiptId?: string;
   /** Présent sur un document illisible (422) qui a quand même créé un brouillon. */
   readonly receiptId?: string;
+  /** Identifiant de la requête (en-tête `X-Request-Id`) : à donner au support. */
+  readonly requestId?: string;
+  /** Adresse de la page qui explique ce code d'erreur. */
+  readonly docUrl?: string;
   /**
    * Début du corps brut, tronqué, quand la réponse n'était pas du JSON (page
    * d'erreur d'un proxy, portail captif…). Jamais dans `message` : il finirait
@@ -368,8 +366,9 @@ export class ItickIngestError extends Error {
     this.code = body.error || 'UNKNOWN';
     if (Array.isArray(body.details)) this.details = body.details as ValidationDetail[];
     if (body.existingReceiptId !== undefined) this.existingReceiptId = body.existingReceiptId;
-    // Le contrat permet `null` (aucun brouillon) : la propriété reste alors absente.
-    if (body.receiptId !== undefined && body.receiptId !== null) this.receiptId = body.receiptId;
+    if (body.receiptId !== undefined) this.receiptId = body.receiptId;
+    if (typeof body.requestId === 'string') this.requestId = body.requestId;
+    if (typeof body.docUrl === 'string') this.docUrl = body.docUrl;
     if (body.rawBody !== undefined) this.rawBody = body.rawBody;
   }
 }

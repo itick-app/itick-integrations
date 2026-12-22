@@ -97,14 +97,18 @@ export type StructureExigeCeQueLeContratExige = Assert<
 
 export type DocumentNInventeAucunChamp = Assert<Aucun<EnPlus<DocumentReceipt, Demande>>>;
 /**
- * Voulu : en mode document, le contrat ne nomme comme indices que `date`,
- * `merchantSiret`, `merchantName`, `merchantEmail`, `merchantPhone` et
- * `totalTtc`. Le reste relève du mode structuré et n'est pas proposé ici
- * (`items` est déclaré `never`).
+ * Voulu : en mode document, le serveur ne transmet comme indices que
+ * `merchantName`, `date` et `totalTtc`. Le contrat cite aussi `merchantSiret`,
+ * `merchantEmail` et `merchantPhone` comme indices, mais le serveur ne les lit
+ * pas en mode document : le contrat se trompe, le kit ne les propose pas. Le
+ * reste relève du mode structuré (`items` est déclaré `never`).
  */
 export type DocumentOffreToutSauf = Assert<
   Egal<
     EnPlus<Demande, DocumentReceipt>,
+    | 'merchantSiret'
+    | 'merchantEmail'
+    | 'merchantPhone'
     | 'paymentMethod'
     | 'merchantLogo'
     | 'merchantVatNumber'
@@ -198,9 +202,13 @@ export type ItemCreeAccepteLeContrat = Assert<
   Egal<TropEtroits<BatchItemCreated, ItemCreeContrat>, 'status'>
 >;
 export type ItemCreeResteDansLeContrat = Assert<Aucun<HorsContrat<BatchItemCreated, ItemContrat>>>;
-/** Voulu : sur un item en erreur, `error` et `message` sont toujours promis. */
+/**
+ * Voulu : sur un item en erreur, `error` et `message` sont toujours promis. Le
+ * contrat permet `receiptId: null`, mais le serveur omet le champ et ne rend
+ * jamais `null` : le kit garde `receiptId?: string`.
+ */
 export type ItemEnErreurAccepteLeContrat = Assert<
-  Egal<TropEtroits<BatchItemError, ItemContrat>, 'status' | 'error' | 'message'>
+  Egal<TropEtroits<BatchItemError, ItemContrat>, 'status' | 'error' | 'message' | 'receiptId'>
 >;
 export type ItemEnErreurResteDansLeContrat = Assert<Aucun<HorsContrat<BatchItemError, ItemContrat>>>;
 
@@ -213,7 +221,8 @@ export type LesDeuxSchemasDErreurSontIdentiques = Assert<Egal<Schemas['Error'], 
 export type ErreurCouvreLeContrat = Assert<Aucun<EnPlus<ErreurContrat, ItickErrorBody>>>;
 /** Voulu : `rawBody` est ajouté par le kit quand la réponse n'est pas du JSON. */
 export type ErreurAjouteSeulement = Assert<Egal<EnPlus<ItickErrorBody, ErreurContrat>, 'rawBody'>>;
-export type ErreurAccepteLeContrat = Assert<Aucun<TropEtroits<ItickErrorBody, ErreurContrat>>>;
+/** Voulu : le contrat permet `receiptId: null`, le serveur omet le champ et ne rend jamais `null`. */
+export type ErreurAccepteLeContrat = Assert<Egal<TropEtroits<ItickErrorBody, ErreurContrat>, 'receiptId'>>;
 /** Voulu : `details` reste `unknown`, plus large que le tableau du contrat. */
 export type ErreurResteDansLeContrat = Assert<Egal<HorsContrat<ItickErrorBody, ErreurContrat>, 'details'>>;
 /**

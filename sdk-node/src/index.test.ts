@@ -97,6 +97,30 @@ test('erreur 409 → ItickIngestError avec code + existingReceiptId, sans retry'
   assert.equal(calls.length, 1);
 });
 
+test('erreur à la forme unique → requestId et docUrl lisibles sur ItickIngestError', async () => {
+  const { impl } = fakeFetch([
+    {
+      status: 422,
+      body: {
+        error: 'MERCHANT_SIRET_INVALID',
+        message: 'SIRET invalide',
+        requestId: 'req-123',
+        docUrl: 'https://itick.fr/partenaires/erreurs/MERCHANT_SIRET_INVALID',
+      },
+    },
+  ]);
+  const client = new ItickClient({ apiKey: 'k', fetch: impl });
+  await assert.rejects(
+    () => client.pushReceipt(structured),
+    (e: unknown) => {
+      assert.ok(e instanceof ItickIngestError);
+      assert.equal(e.requestId, 'req-123');
+      assert.equal(e.docUrl, 'https://itick.fr/partenaires/erreurs/MERCHANT_SIRET_INVALID');
+      return true;
+    },
+  );
+});
+
 test('erreur 400 VALIDATION_ERROR → details typés, AUCUN retry', async () => {
   const { impl, calls } = fakeFetch([
     {

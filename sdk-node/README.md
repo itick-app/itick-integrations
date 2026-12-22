@@ -161,9 +161,8 @@ await itick.pushDocument(readFileSync('ticket.pdf'), {
 await itick.pushReceipt({ documentPdf: '<base64…>', customerEmail: 'client@example.com' });
 ```
 
-Indices facultatifs en mode document : `merchantSiret`, `merchantName`,
-`merchantEmail`, `merchantPhone`, `date`, `totalTtc`, `externalId`,
-`generateQr`, `operatorId`. Document illisible → `422
+Indices facultatifs en mode document : `merchantName`, `date`, `totalTtc`,
+`externalId`, `generateQr`, `operatorId`. Document illisible → `422
 DOCUMENT_UNREADABLE` (`receiptId` présent sur l'erreur si `totalTtc` a permis
 un brouillon).
 
