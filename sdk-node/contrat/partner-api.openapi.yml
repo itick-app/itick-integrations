@@ -1,0 +1,3407 @@
+openapi: 3.0.3
+info:
+  title: ITICK Partner API
+  description: |
+    API d'ITICK pour les éditeurs de caisse : déposer les tickets de vos commerçants, lire les reçus déposés, être prévenu par alerte (webhook).
+
+    **Modele** : Comme Plaid pour les donnees bancaires, ITICK est l'infrastructure
+    de donnees horodatees pour les factures.
+
+    ## Authentification
+
+    Toutes les requêtes nécessitent une clé API partenaire dans le header `Authorization` :
+    ```
+    Authorization: Bearer <votre clé API>
+    ```
+
+    La clé est une **chaîne opaque** : transmettez-la telle quelle, sans jamais
+    l'analyser ni la recomposer. Indication non contractuelle : une clé commençant
+    par `itick_sandbox_` cible le bac à sable (sandbox), les autres la production.
+    Les clés historiques au format `itick_<providerId>_<secret>` restent acceptées.
+
+    ## Envoyez les données du ticket
+
+    **L'éditeur d'une caisse envoie directement les données du ticket** : les
+    lignes (`items`) et les champs obligatoires, c'est le **mode structuré**. En
+    mode structuré, ITICK ne lit pas le document joint : ce sont les données que
+    vous envoyez qui font le reçu (totaux et TVA calculés depuis vos lignes). Ne
+    comptez pas sur ITICK pour relire les tickets de votre caisse. **Joignez
+    toujours le ticket en PDF ou en image** dans `documentPdf` : il est joint au
+    reçu comme document original, en plus des données, pas à leur place (sans
+    `items`, l'envoi est un document seul). L'API n'exige pas `documentPdf` :
+    l'envoi sans lui est accepté, mais ce n'est pas ce qu'on demande à une caisse.
+    Formats attendus : PDF, JPEG, PNG ou WebP ; un fichier que le stockage ne
+    reconnaît pas, ou ne peut pas ranger, n'est pas gardé, sans erreur : la
+    réponse reste 201. Le dépôt d'un document seul (mode simple) n'est pas une
+    intégration de caisse : voir `POST /receipts/providers`.
+
+    ## Environnements
+
+    - **Sandbox** : la clé est remise à l'inscription sur le portail partenaire
+      (https://itick.fr/partenaires/inscription) et gérable depuis le portail
+      (https://app.itick.fr/partner). Les reçus poussés en sandbox sont cloisonnés :
+      ils ne touchent jamais les données de production.
+    - **Production** : ITICK valide chaque éditeur avant d'ouvrir la production.
+      La demande se fait par `POST /partner/onboarding/request-prod` (depuis le
+      portail partenaire), qui exige TROIS conditions : checklist d'onboarding à
+      100 %, au moins un reçu réellement poussé en sandbox via l'API, et au moins
+      une livraison de webhook réussie (livraison réelle `delivered` ou ping de
+      test répondu en 2xx — c'est l'étape « Webhook testé » de la checklist).
+      Sinon : `400` avec, dans `details[]`, la liste des conditions manquantes.
+      Quand elles sont réunies, la route répond `202` (statut `prod_requested`) et
+      ne remet aucune clé. Après la validation d'ITICK, la clé de production se
+      crée depuis le portail partenaire ; elle n'est affichée qu'une seule fois.
+    - **L'environnement est celui de la clé API** : une clé sandbox écrit et lit
+      en sandbox, une clé production en production, sans exception. Chaque
+      réponse `201` d'ingestion (et chaque item `created` d'un lot) renvoie le
+      champ `environment` : vous voyez toujours où vous venez d'écrire.
+    - **En-tête `X-iTick-Environment: sandbox`** (portail partenaire uniquement,
+      session JWT) : le portail l'envoie pour travailler en sandbox — onglet
+      Sandbox, checklist d'onboarding, liste des reçus. Il agit en **dé-escalade
+      seule** : seule la valeur exacte `sandbox` est honorée, toute autre valeur
+      (y compris `production`) laisse la session en production. Il est
+      **ignoré pour les clés API** : aucun en-tête ne peut faire lire ou écrire
+      la production à une clé sandbox, ni l'inverse.
+    - **Rien de réel ne sort d'un essai, et rien de réel ne se modifie depuis un
+      essai.** En sandbox (clé sandbox, ou portail en mode sandbox) :
+      - **vos alertes (webhooks) sont cloisonnées** : `GET /partner/webhooks` ne
+        rend que vos endpoints sandbox ; modifier, supprimer ou pinger
+        (`/test`) un endpoint de production répond `404`, comme l'endpoint d'un
+        autre éditeur ; le journal des livraisons (`GET /partner/webhooks/events`,
+        total et pages compris), le détail d'un événement et son rejeu
+        (`POST /partner/webhooks/events/{eventId}/replay`) ne portent que sur
+        les endpoints sandbox (`404` sinon, y compris avant les `409` et `429` du
+        rejeu : la réponse ne dit pas qu'un événement de production existe).
+        Un endpoint créé en mode sandbox est un endpoint sandbox. En production,
+        rien ne change : vous voyez et modifiez tous vos endpoints ;
+      - **la lecture d'un document est simulée** (aucun appel à l'OCR) : la
+        réponse porte `extraction.simulated: true` (voir `PushReceiptResult`). Un
+        essai avec un document seul ne montre donc pas ce que l'OCR lirait de vos
+        tickets : pendant vos essais, envoyez les mêmes données qu'en production
+        (`items`), le document en plus ;
+      - **un reçu sandbox n'est jamais horodaté** (RFC 3161) : son certificat
+        répond `timestamped: false` avec `reason: sandbox` ;
+      - **l'administrateur d'ITICK n'est pas prévenu** de la désactivation
+        automatique d'un endpoint sandbox.
+
+    ## Erreurs et identifiant de requete
+
+    Chaque reponse, reussie ou en erreur, porte l'en-tete `X-Request-Id` : un identifiant
+    fabrique par ITICK (`req_` suivi de 24 signes), jamais celui que vous envoyez. Une
+    erreur a TOUJOURS la meme forme, avec son code, sa phrase en francais, le lien de la
+    page du code et ce meme identifiant :
+
+    ```json
+    {
+      "error": "API_KEY_MISSING",
+      "message": "Aucune clé d'API n'accompagne la requête.",
+      "requestId": "req_0123456789abcdef01234567",
+      "docUrl": "https://itick.fr/partenaires/documentation/erreurs/api-key-missing"
+    }
+    ```
+
+    Donnez le `requestId` au support : il retrouve votre requete dans le journal.
+
+    Un refus de portee (`403 INSUFFICIENT_SCOPE`) ajoute l'en-tete `WWW-Authenticate:
+    Bearer error="insufficient_scope", scope="<le droit exige>"` quand le droit est connu
+    (RFC 6750, § 3) ; le droit est aussi dans le champ `scope` du corps.
+    Les erreurs par ticket d'un lot (`207`) sont dans le corps du succes partiel.
+
+    ## Rate Limiting
+
+    Deux compteurs coexistent, et vos reponses portent DEUX familles d'en-tetes.
+    Celui qui vous borne est le premier :
+
+    - **Par partenaire — c'est votre budget : 1000 requetes / 15 minutes.**
+      En-tetes `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`.
+      `X-RateLimit-Reset` est un **horodatage Unix en secondes** (date de
+      remise a zero). Un depassement renvoie `429` avec `Retry-After`.
+    - **Cle API sandbox : 100 requetes / 15 minutes.** Compteur DISTINCT de
+      votre budget de production (memes en-tetes `X-RateLimit-*`, meme `429`
+      avec `Retry-After`) : une cle sandbox ne consomme jamais le budget de
+      production, et inversement. Un lot (`POST /receipts/providers/batch`) y
+      decompte ses N reçus. Le portail partenaire (session JWT, meme en mode
+      sandbox) et les cles de production gardent 1000 requetes / 15 minutes.
+    - **Par adresse IP — filet anti-abus : 10 000 requetes / 15 minutes.**
+      En-tetes standard `RateLimit-Limit`, `RateLimit-Remaining`,
+      `RateLimit-Reset`, `RateLimit-Policy`. Attention : `RateLimit-Reset` est
+      un **nombre de secondes restantes**, pas un horodatage. Ce plafond vise
+      le brute-force de cles ; un integrateur normal ne l'atteint jamais.
+
+    ⚠️ Surveillez `X-RateLimit-Remaining` (par partenaire). Les deux compteurs
+    sont independants : ils ne decroissent pas au meme rythme, et c'est normal.
+
+    ## Normes
+
+    Les donnees retournees suivent les normes suivantes :
+    - **EN16931** : Champs de facturation electronique europeenne
+    - **RFC3161** : Horodatage (preuve temporelle)
+    - **PAF** : Piste d'Audit Fiable (tracabilite complete)
+  version: 1.0.0
+  contact:
+    name: ITICK
+    email: contact@itick.fr
+
+servers:
+  - url: https://api.itick.fr/itick
+    description: Production
+  - url: http://localhost:3000/itick
+    description: Development
+
+security:
+  - ApiKeyAuth: []
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: http
+      scheme: bearer
+      description: "Clé API partenaire — chaîne opaque, à transmettre telle quelle et à ne jamais analyser ni recomposer. Indication non contractuelle : une clé commençant par itick_sandbox_ cible le bac à sable, les autres la production."
+
+  schemas:
+    PushReceiptItem:
+      type: object
+      required: [name, quantity, unitPriceHt, vatRate]
+      properties:
+        name: { type: string, maxLength: 255, example: 'Expresso' }
+        description: { type: string, maxLength: 255 }
+        quantity: { type: number, minimum: 1, example: 2 }
+        unitPriceHt: { type: number, minimum: 0, description: 'Prix unitaire HT', example: 1.5 }
+        vatRate: { type: number, minimum: 0, description: 'Taux de TVA en % (ex. 20, 10, 5.5)', example: 10 }
+        discount: { type: number, minimum: 0, description: 'Remise sur la ligne' }
+        sku: { type: string, maxLength: 255, description: 'Référence article interne' }
+        unitOfMeasure: { type: string, maxLength: 255, description: 'Code unité EN16931 (C62=unité, KGM=kg, LTR=litre)' }
+        taxCategoryCode: { type: string, maxLength: 255, description: 'Code catégorie TVA (S=standard, E=exempt, Z=zéro)' }
+        itemIdentifier: { type: string, maxLength: 255, description: 'Code article vendeur (EN16931)' }
+        buyerItemIdentifier: { type: string, maxLength: 255, description: 'Code article acheteur (EN16931)' }
+    PushAddress:
+      type: object
+      description: 'Adresse (EN16931) — tous les champs sont facultatifs.'
+      properties:
+        street1: { type: string, maxLength: 255 }
+        street2: { type: string, maxLength: 255 }
+        city: { type: string, maxLength: 255 }
+        postalCode: { type: string, maxLength: 255 }
+        country: { type: string, maxLength: 255 }
+    PushReceiptRequest:
+      type: object
+      description: |
+        Corps unique de l'ingestion. **Une caisse envoie les données de son
+        ticket** : les lignes (`items`) et les champs obligatoires du mode
+        structuré. En mode structuré, ITICK ne lit pas le document joint ;
+        joignez toujours le ticket en PDF ou en image dans `documentPdf` : il est
+        joint au reçu comme document original. L'API n'exige pas ce champ.
+
+        Le mode est détecté d'après les champs envoyés (aucun champ « mode » à
+        fournir) :
+        - `items` présent → **mode structuré** (celui d'une caisse) ;
+        - `items` absent + `documentPdf` présent → **mode simple** : un document
+          seul, lu par OCR. Ce n'est pas une intégration de caisse, et ce n'est pas
+          un choix égal au mode structuré ;
+        - ni l'un ni l'autre → `400 MODE_REQUIRED`.
+
+        Les obligations dépendent du mode et ne sont volontairement pas
+        exprimées en `required:` (deux jeux de règles sur un même corps
+        rendraient les SDK générés inutilisables) ; elles sont vérifiées par le
+        serveur, qui répond `400 VALIDATION_ERROR` détaillé champ par champ :
+        - **mode structuré** : `date`, `merchantSiret`, `merchantName`,
+          `merchantEmail`, `merchantPhone` et `items` sont obligatoires ;
+        - **mode simple** : seul `documentPdf` est obligatoire ; `date`,
+          `merchantSiret`, `merchantName`, `merchantEmail`, `merchantPhone`,
+          `totalTtc` deviennent des indices OCR facultatifs (validés s'ils sont
+          fournis).
+      x-required-structured: [date, merchantSiret, merchantName, merchantEmail, merchantPhone, items]
+      x-required-document: [documentPdf]
+      properties:
+        # --- Mode structuré (obligatoires quand items est présent) ---
+        date: { type: string, format: date-time, description: 'Obligatoire en mode structuré ; indice OCR facultatif en mode simple (prioritaire sur la date lue)' }
+        merchantSiret:
+          type: string
+          maxLength: 255
+          description: >-
+            SIRET du commerçant — obligatoire en mode structuré. 14 chiffres
+            avec une clé de Luhn valide ; les espaces, points et tirets entre
+            les chiffres sont acceptés (`732 829 320 00074` est rangé
+            `73282932000074`, et c'est cette forme que porte le reçu). Depuis le
+            2026-11-15, un SIRET qui n'a pas 14 chiffres, qui porte une lettre ou
+            un autre signe, ou dont la clé de Luhn est fausse est REFUSÉ avant toute
+            écriture : 422 `MERCHANT_SIRET_INVALID` (dans un lot, l'erreur de
+            l'item). Renvoyez avec le SIRET corrigé ET une NOUVELLE
+            `Idempotency-Key` (la même clé rejouée avec le même corps rend la
+            réponse gardée 24 h ; avec un corps corrigé elle est refusée, 422
+            `IDEMPOTENCY_KEY_REUSED`). La
+            clé de Luhn attrape la faute de frappe, elle ne prouve pas que
+            l'entreprise existe : envoyez un SIRET réel, qui devient la clé
+            d'unicité du commerçant.
+        merchantName: { type: string, maxLength: 255, description: 'Obligatoire en mode structuré ; indice OCR facultatif en mode simple' }
+        merchantEmail: { type: string, format: email, description: 'Obligatoire en mode structuré — sert au matching / rattachement du commerçant' }
+        merchantPhone: { type: string, maxLength: 255, description: 'Obligatoire en mode structuré' }
+        items:
+          type: array
+          minItems: 1
+          description: 'Présence = mode structuré. ITICK calcule totaux et TVA depuis ces lignes.'
+          items: { $ref: '#/components/schemas/PushReceiptItem' }
+        # --- Document seul (mode simple, hors intégration de caisse) ---
+        documentPdf:
+          type: string
+          format: byte
+          description: >-
+            PDF / JPEG / PNG / WebP encodé en base64 strict (max 10 Mo décodés).
+            Pour une caisse (mode structuré) : joignez toujours le ticket en PDF ou
+            en image ; il est joint au reçu comme document original en plus des
+            données (`items`), pas à leur place : sans `items`, l'envoi est un
+            document seul. L'API n'exige pas ce champ en mode structuré. Formats attendus : PDF,
+            JPEG, PNG ou WebP ; en mode structuré, un fichier que le stockage ne
+            reconnaît pas, ou ne peut pas ranger, n'est pas gardé, sans erreur : la
+            réponse reste un succès (201 ; dans un lot, l'item est `created`). Seul champ obligatoire du mode simple (document
+            seul, hors intégration de caisse).
+        totalTtc: { type: number, minimum: 0, description: 'Mode simple : indice OCR, prioritaire sur le montant lu ; permet un brouillon minimal si le document est illisible (422). Ignoré en mode structuré (totaux recalculés depuis items).' }
+        # --- Client final ---
+        customerEmail: { type: string, format: email, description: 'Rattachement au client final (ou salle d''attente + QR)' }
+        customerPhone: { type: string, maxLength: 255, description: 'Téléphone du client final, E.164 (`+33612345678`) ou national français (`06 12 34 56 78`). Un numéro invalide est ignoré (ticket créé, `matched: false`). Le rattachement par numéro exige que la personne ait prouvé ce numéro par code SMS à moins de 44 jours (horloge ITICK, la `date` du ticket ne compte pas) ; sinon salle d''attente. Voir le guide d''intégration, « Le téléphone du client ».' }
+        # --- Divers ---
+        externalId: { type: string, maxLength: 255, description: 'Votre identifiant unique de ticket — LA clé d’idempotence recommandée : déduplication par éditeur, par commerce et par environnement en mode structuré (par compte et environnement en mode document) : la même référence chez deux commerces d’un même éditeur est acceptée (409 si déjà vue pour ce commerce) ; sa présence désactive le filet heuristique « même montant, même jour ».' }
+        generateQr: { type: boolean, description: 'Génère un QR de réclamation (utile si le client n''a pas de compte)' }
+        paymentMethod: { type: string, enum: [card, cash, mobile, check, transfer, other], description: 'Moyen de paiement' }
+        operatorId: { type: string, maxLength: 255, description: 'Identifiant opérateur/caissier' }
+        # --- Enrichissement commerçant (utilisé si le commerçant n''existe pas encore ou est incomplet) ---
+        merchantLogo: { type: string, maxLength: 255, description: 'Logo du commerçant (URL)' }
+        merchantVatNumber: { type: string, maxLength: 255, description: 'Numéro de TVA intracommunautaire du commerçant' }
+        merchantAddress: { $ref: '#/components/schemas/PushAddress' }
+        merchantNafCode: { type: string, maxLength: 255, description: 'Code NAF/APE du commerçant' }
+        merchantLegalForm: { type: string, maxLength: 255, description: 'Forme juridique du commerçant' }
+        # --- EN16931 : acheteur / vendeur (facultatifs) ---
+        buyerName: { type: string, maxLength: 255 }
+        buyerSiret:
+          type: string
+          maxLength: 255
+          description: |
+            SUSPENDU depuis le 2026-09-23 sur l'ingestion : un SIRET/SIREN valide rend
+            422 `BUYER_SIRET_ROUTING_SUSPENDED` (et, dans un lot, l'erreur de l'item). Ne pas
+            l'envoyer pour l'instant.
+        buyerVatNumber: { type: string, maxLength: 255 }
+        buyerAddress: { $ref: '#/components/schemas/PushAddress' }
+        sellerVatNumber: { type: string, maxLength: 255 }
+        sellerAddress: { $ref: '#/components/schemas/PushAddress' }
+        # --- EN16931 : références, dates, paiement (facultatifs) ---
+        deliveryDate: { type: string, format: date-time }
+        dueDate: { type: string, format: date-time }
+        paymentAccountIban: { type: string, maxLength: 255, description: 'IBAN du vendeur (EN16931)' }
+        paymentAccountBic: { type: string, maxLength: 255, description: 'BIC du vendeur (EN16931)' }
+        purchaseOrderRef: { type: string, maxLength: 255, description: 'Référence commande (EN16931)' }
+        contractRef: { type: string, maxLength: 255, description: 'Référence contrat (EN16931)' }
+        documentTypeCode: { type: string, maxLength: 255, description: 'EN16931 (380=facture, 381=avoir)' }
+        taxCategoryCode: { type: string, maxLength: 255, description: 'Code catégorie fiscale (S=standard, E=exempt, Z=zéro)' }
+        taxExemptionReason: { type: string, maxLength: 255, description: 'Motif d''exonération TVA' }
+        paymentTerms: { type: string, maxLength: 255, description: 'Conditions de paiement (EN16931)' }
+    PushReceiptResult:
+      type: object
+      properties:
+        receiptId: { type: string, format: uuid }
+        invoiceNumber:
+          type: string
+          example: '73282932000074-00001'
+          description: >-
+            Numéro de facture du reçu. En PRODUCTION : `<SIRET>-<5 chiffres>`, pris sur la suite
+            légale du commerce (séquentielle, par commerce). En SANDBOX (depuis le 2026-12-19) :
+            `SANDBOX-<SIRET>-<5 chiffres>` (exemple `SANDBOX-73282932000074-00001`), pris sur la
+            suite du commerce d'ESSAI de votre compte, hors de toute suite réelle : un ticket
+            d'essai ne consomme jamais le numéro d'un commerce réel.
+        matched: { type: boolean, description: "true si rattaché à un utilisateur existant. TOUJOURS false en SANDBOX (depuis le 13/10/2026) : un reçu de test n'est jamais rattaché à un utilisateur réel, ni par customerEmail ni par customerPhone, et n'attend personne. Son QR ne permet pas non plus de le revendiquer (400 RECEIPT_IS_SANDBOX)." }
+        mode: { type: string, enum: [document], description: 'Présent en mode simple uniquement' }
+        environment:
+          type: string
+          enum: [sandbox, production]
+          description: "Environnement dans lequel le reçu vient d'être écrit (celui de la clé API, ou de la session portail en sandbox)."
+        totals:
+          type: object
+          properties:
+            totalHt: { type: number }
+            totalVat: { type: number }
+            totalTtc: { type: number }
+            currency: { type: string, example: 'EUR' }
+            vatBreakdown:
+              type: array
+              items:
+                type: object
+                properties:
+                  rate: { type: number }
+                  baseHt: { type: number }
+                  vatAmount: { type: number }
+        extraction:
+          type: object
+          nullable: true
+          description: >-
+            Mode simple : ce que l'OCR a lu (transparence). En SANDBOX, la lecture est SIMULEE (aucun appel a l'OCR) :
+            `simulated` vaut `true`, le nom est « Lecture simulée (essai) », la date est absente (jamais une date
+            inventee), le total vaut 0 et la confiance 0 ; vos indications (`merchantName`, `date`, `totalTtc`)
+            priment comme en production. En production, `simulated` est ABSENT (jamais `false`).
+          properties:
+            merchantName: { type: string }
+            date: { type: string, format: date-time }
+            totalTtc: { type: number }
+            confidence: { type: number }
+            simulated:
+              type: boolean
+              enum: [true]
+              description: "Present (a `true`) UNIQUEMENT quand la lecture est simulee (sandbox). Absent en production."
+        suggestedCategoryId: { type: string, nullable: true }
+        qrCode: { type: string, nullable: true, description: 'Data-URL du QR (si generateQr / client non rattaché)' }
+        qrCodeUrl: { type: string, nullable: true }
+        qrToken: { type: string, nullable: true }
+    PushBatchResult:
+      type: object
+      properties:
+        total: { type: integer }
+        created: { type: integer }
+        failed: { type: integer }
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              status: { type: string, enum: [created, error] }
+              receiptId: { type: string, format: uuid, nullable: true }
+              invoiceNumber:
+                type: string
+                nullable: true
+                description: "Items `created` : en production `<SIRET>-<5 chiffres>` (suite légale du commerce) ; en sandbox `SANDBOX-<SIRET>-<5 chiffres>` (suite du commerce d'essai de votre compte, hors de toute suite réelle)."
+              environment:
+                type: string
+                enum: [sandbox, production]
+                nullable: true
+                description: "Items `created` : environnement dans lequel le reçu vient d'être écrit."
+              error: { type: string, nullable: true }
+              message: { type: string, nullable: true }
+    IngressError:
+      type: object
+      description: >-
+        La forme UNIQUE d'une erreur du rail des caisses, partout. `error` est un code stable (la liste complete et la page de chaque code :
+        `docUrl`). `message` est la phrase en francais. `requestId` est l'identifiant de la requete : le meme que l'en-tete `X-Request-Id` de la reponse,
+        fabrique par ITICK (celui que vous envoyez n'est jamais recopie) ; donnez-le au support. Selon la route, des champs utiles s'ajoutent :
+        `details` (les champs refuses), `retryAfter` (secondes, pour un 429), `scope` (le droit exige), `existingReceiptId` (un doublon).
+      required: [error, message, requestId, docUrl]
+      properties:
+        error: { type: string, description: 'Code stable en majuscules (ex. API_KEY_MISSING, VALIDATION_ERROR, DUPLICATE_RECEIPT_DETECTED)' }
+        message: { type: string, description: 'Phrase en francais, la meme pour un code donne' }
+        requestId: { type: string, description: 'Identifiant de la requete, ex. req_0123456789abcdef01234567' }
+        docUrl: { type: string, format: uri, description: 'La page de ce code d''erreur' }
+        details:
+          type: array
+          nullable: true
+          items: {}
+        retryAfter: { type: integer, description: 'Secondes a attendre (429)' }
+        scope: { type: string, description: 'Le droit que la cle devrait porter (403 INSUFFICIENT_SCOPE)' }
+        existingReceiptId: { type: string, description: 'Le recu deja depose (409 DUPLICATE_RECEIPT_DETECTED)' }
+        code: { type: string, description: 'Meme valeur que `error`, present sur certaines routes (compatibilite)' }
+        validEvents: { type: array, items: { type: string }, description: 'Les evenements d''alerte permis (400 VALIDATION_ERROR sur les evenements)' }
+    Receipt:
+      type: object
+      description: >-
+        Un recu depose par votre integration, tel que vous avez le droit de le
+        voir : les proprietes ci-dessous, et aucune autre (depuis le
+        16/11/2026, lot K7 : aucune autre donnee du client qui a reclame le
+        recu que `type`, `chainIndex` et `previousHash`, deprecies et
+        retires le 16/12/2026).
+        Limite connue : une fois le recu rattache, le client peut corriger
+        invoiceNumber, date, merchantName, currency, totalHt, totalVat,
+        totalTtc, vatBreakdown, paymentMethod, sellerSiret, sellerVatNumber
+        et dueDate. La liste et le detail rendent l'etat COURANT, et non plus
+        forcement ce que vous avez depose.
+      properties:
+        id:
+          type: string
+          format: uuid
+        externalId:
+          type: string
+          description: "Identifiant externe du provider"
+          nullable: true
+        invoiceNumber:
+          type: string
+          description: "Numero de facture sequentiel (SIRET-00001)"
+        date:
+          type: string
+          format: date-time
+        merchantId:
+          type: string
+          format: uuid
+        merchantName:
+          type: string
+        merchantLogo:
+          type: string
+          nullable: true
+          description: >-
+            Logo du commercant (URL) : celui que votre integration a depose
+            (PushReceiptRequest.merchantLogo), ou, quand le logo depose designe
+            un objet de notre stockage et est donc ecarte, le logo deja
+            enregistre pour ce commercant. Rendu par la liste et le detail
+            avant le 16/11/2026 sans figurer ici ; publie depuis (lot K7).
+        currency:
+          type: string
+          example: EUR
+        totalHt:
+          type: number
+          description: Montant hors taxes
+        totalVat:
+          type: number
+          description: Montant TVA
+        totalTtc:
+          type: number
+          description: Montant TTC
+        vatBreakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/VatBreakdown'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceiptItem'
+        paymentMethod:
+          type: string
+          enum: [card, cash, mobile, check, transfer, other]
+        type:
+          type: string
+          enum: [PERSONAL, BUSINESS]
+          deprecated: true
+          description: >-
+            DEPRECIE depuis le 16/11/2026, RETIRE le 16/12/2026. Ce champ n'est
+            pas depose par votre integration : il dit si le client a range le
+            recu dans son espace personnel ou professionnel, ce qui releve de
+            l'usage que le client fait de son coffre (RGPD art. 5 1 c,
+            minimisation). Ne construisez rien dessus ; a partir du 16/12/2026,
+            la propriete sera absente des reponses.
+        chainHash:
+          type: string
+          description: "Hash SHA-256 intégrité"
+        previousHash:
+          type: string
+          deprecated: true
+          description: >-
+            DEPRECIE depuis le 16/11/2026, RETIRE le 16/12/2026. Empreinte de
+            la piece precedente dans la chaine d'integrite. Quand le recu est
+            rattache des le depot (contact reconnu), cette chaine est celle du
+            coffre du client : la piece precedente peut venir d'un autre
+            commercant. Ne construisez rien dessus ; `chainHash` reste.
+        chainIndex:
+          type: integer
+          deprecated: true
+          description: >-
+            DEPRECIE depuis le 16/11/2026, RETIRE le 16/12/2026. Position dans
+            la chaine d'integrite. Quand le recu est rattache des le depot
+            (contact reconnu), cette chaine est celle du coffre du client : la
+            position dit combien de pieces il contient. Ne construisez rien
+            dessus ; `chainHash` reste.
+        buyerName:
+          type: string
+          nullable: true
+          description: >-
+            Nom de l'acheteur (EN16931). Vaut `Supprimé (RGPD)` — avec
+            `buyerSiret`, `buyerVatNumber` et `buyerAddress` vidés — lorsque le
+            client a supprimé le reçu de son coffre (depuis le 02/09/2026) ou
+            exercé son droit à l'effacement (art. 17, via votre intégration) ;
+            le document, lui, reste dans votre dépôt. Depuis le 16/11/2026
+            (lot K7), l'acheteur rendu ici, et porté par le Factur-X que vous
+            téléchargez pour ce reçu, est celui que votre intégration a déposé :
+            ITICK ne le complète jamais avec le compte du client qui a réclamé
+            le reçu.
+        buyerSiret:
+          type: string
+          nullable: true
+        buyerVatNumber:
+          type: string
+          nullable: true
+        buyerAddress:
+          type: object
+          nullable: true
+          description: "Adresse complete de l'acheteur (EN16931)"
+          properties:
+            street1:
+              type: string
+            street2:
+              type: string
+            city:
+              type: string
+            postalCode:
+              type: string
+            country:
+              type: string
+        sellerSiret:
+          type: string
+          nullable: true
+        sellerVatNumber:
+          type: string
+          nullable: true
+        sellerAddress:
+          type: object
+          nullable: true
+          description: "Adresse complete du vendeur (snapshot EN16931)"
+          properties:
+            street1:
+              type: string
+            street2:
+              type: string
+            city:
+              type: string
+            postalCode:
+              type: string
+            country:
+              type: string
+        deliveryDate:
+          type: string
+          format: date-time
+          nullable: true
+        dueDate:
+          type: string
+          format: date-time
+          nullable: true
+        paymentAccountIban:
+          type: string
+          nullable: true
+          description: "IBAN du vendeur (EN16931)"
+        paymentAccountBic:
+          type: string
+          nullable: true
+          description: "BIC du vendeur (EN16931)"
+        purchaseOrderRef:
+          type: string
+          nullable: true
+          description: "Reference commande (EN16931)"
+        contractRef:
+          type: string
+          nullable: true
+          description: "Reference contrat (EN16931)"
+        documentTypeCode:
+          type: string
+          description: "EN16931 (380=facture, 381=avoir)"
+          nullable: true
+        taxCategoryCode:
+          type: string
+          description: "Code categorie fiscale (S=standard, E=exempt, Z=zero)"
+          nullable: true
+        taxExemptionReason:
+          type: string
+          description: "Motif d'exoneration TVA"
+          nullable: true
+        tsaHash:
+          type: string
+          description: >-
+            Hash horodate RFC3161. ABSENT (pas null : la cle elle-meme est
+            omise) sauf quand sealStatus vaut "current" -- un recu modifie
+            depuis la pose de son cachet ne le renvoie plus, pour qu'aucun
+            client n'affiche un cachet perime comme valide.
+          nullable: true
+        tsaIssuedAt:
+          type: string
+          format: date-time
+          description: "ABSENT hors de sealStatus=current -- meme regle que tsaHash ci-dessus."
+          nullable: true
+        sealStatus:
+          type: string
+          description: >-
+            Etat du cachet RFC3161 par rapport aux donnees ACTUELLES du recu.
+            Enumeration OUVERTE (x-extensible-enum, pas enum : un SDK genere
+            ne doit pas echouer sur une valeur nouvelle) : d'autres valeurs
+            peuvent apparaitre sans avertissement prealable ; un client ne
+            doit afficher la mention
+            "a jour" QUE pour "current" et traiter toute autre valeur, connue
+            ou non, comme neutre.
+             - current: le cachet couvre les donnees actuelles du recu.
+             - stale: le recu a change depuis la pose du cachet.
+             - unverifiable: etat du cachet incalculable (donnee absente ou
+               incoherente cote serveur).
+             - none: aucun cachet pose sur ce recu.
+          x-extensible-enum: [current, stale, unverifiable, none]
+          nullable: true
+        sealIssuedAt:
+          type: string
+          format: date-time
+          description: >-
+            Date du cachet, presente des qu'un cachet existe (sealStatus !=
+            none), quel que soit sealStatus -- contrairement a tsaIssuedAt,
+            qui reste absent hors de "current".
+          nullable: true
+        operatorId:
+          type: string
+          description: "Identifiant operateur/caissier"
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+          description: >-
+            Date de reception du recu par ITICK (votre depot). Rendue par la
+            liste et le detail ; publiee depuis le 16/11/2026 (lot K7).
+
+    VatBreakdown:
+      type: object
+      properties:
+        rate:
+          type: number
+          description: "Taux TVA (%)"
+        baseHt:
+          type: number
+          description: "Base HT"
+        vatAmount:
+          type: number
+          description: "Montant TVA"
+
+    ReceiptItem:
+      type: object
+      properties:
+        lineNumber:
+          type: integer
+        name:
+          type: string
+        quantity:
+          type: number
+        unitPriceHt:
+          type: number
+        vatRate:
+          type: number
+        totalHt:
+          type: number
+        totalTtc:
+          type: number
+        unitOfMeasure:
+          type: string
+          description: "Code unite EN16931 (C62=unite, KGM=kg, LTR=litre)"
+          nullable: true
+        taxCategoryCode:
+          type: string
+          description: "Code categorie TVA (S=standard, E=exempt, Z=zero)"
+          nullable: true
+        itemIdentifier:
+          type: string
+          description: "Code article vendeur"
+          nullable: true
+        buyerItemIdentifier:
+          type: string
+          description: "Code article acheteur"
+          nullable: true
+
+    Certificate:
+      type: object
+      properties:
+        receiptId:
+          type: string
+          format: uuid
+        timestamped:
+          type: boolean
+        reason:
+          type: string
+          enum: [sandbox]
+          description: >-
+            Present UNIQUEMENT quand `timestamped` vaut `false` pour un recu de SANDBOX : un recu sandbox n'est
+            jamais envoye a l'autorite d'horodatage (RFC 3161), donc il n'a pas de jeton. Absent en production
+            (un recu de production sans jeton n'a pas de `reason`). Un ancien recu sandbox qui a deja un jeton le
+            garde et le montre tel quel (`timestamped: true`, sans `reason`).
+        hashAlgorithm:
+          type: string
+          example: SHA-256
+        documentHash:
+          type: string
+        tsaUrl:
+          type: string
+        issuedAt:
+          type: string
+          format: date-time
+        verified:
+          type: boolean
+          description: >-
+            Jeton verifie a la pose (signature cryptographique RFC3161
+            controlee au moment de l'horodatage). N'affirme RIEN sur l'etat
+            actuel des donnees du recu -- c'est le role de coversCurrentData.
+        tsaResponse:
+          type: string
+          format: byte
+          description: "Token RFC3161 encode en base64"
+        coversCurrentData:
+          type: boolean
+          nullable: true
+          description: >-
+            true si l'empreinte du jeton renvoye egale l'empreinte
+            recalculee sur les donnees ACTUELLES du recu ; false si le recu a
+            change depuis la pose de ce jeton ; null quand l'etat n'est pas
+            calculable (recu jamais scelle, etat incoherent, echec de
+            lecture cote serveur) -- null signifie "indetermine", jamais
+            "modifie".
+        sealStatus:
+          type: string
+          description: >-
+            Etat du cachet du recu (voir Receipt.sealStatus) ; "unverifiable"
+            quand aucun etat n'a pu etre calcule. Enumeration OUVERTE.
+          x-extensible-enum: [current, stale, unverifiable, none]
+          nullable: true
+
+    AuditEntry:
+      type: object
+      description: |
+        Une entree de la piste d'audit d'un recu, telle que VOUS avez le droit
+        de la voir (depuis le 16/11/2026, lot K7). Deux sortes d'entrees, et
+        aucune autre :
+        - VOS gestes sur le recu (`action` = `create` pour un depot,
+          `RECEIPT_PATCHED_BY_PROVIDER` pour une correction) : `id`,
+          `entityType`, `entityId`, `action`, `timestamp`, `chainHash`, et
+          `userId` (votre identifiant de partenaire) ;
+        - les jalons du recu : `RECEIPT_RESEALED` (cachete de nouveau) et
+          `assigned` (rattache au coffre d'un client par reclamation QR ou
+          par rattachement manuel ; les autres voies de rattachement ne
+          laissent pas de jalon, voir `receipt.assigned`) : `id`, `action` et
+          `timestamp` seulement.
+        Les gestes du client et de son organisation (consultation, rangement,
+        corrections, reglement...) n'y figurent pas, ni aucune de leurs
+        donnees (identifiant, adresse IP, navigateur, valeurs modifiees).
+        Limite connue : un jalon `RECEIPT_RESEALED` qui ne suit aucun de vos
+        gestes signifie que le document a ete modifie par un autre que vous,
+        a environ 24 h pres (le cachet est repose par un traitement
+        quotidien). Ce que le document est devenu se lit sur
+        `GET /partner/receipts/{id}`.
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityType:
+          type: string
+          description: Present sur vos gestes seulement.
+        entityId:
+          type: string
+          description: Present sur vos gestes seulement.
+        action:
+          type: string
+        userId:
+          type: string
+          description: >-
+            Votre identifiant de partenaire, sur vos gestes seulement. Jamais
+            l'identifiant d'un client.
+        timestamp:
+          type: string
+          format: date-time
+        chainHash:
+          type: string
+          description: Present sur vos gestes seulement.
+        previousHash:
+          type: string
+          deprecated: true
+          description: >-
+            N'est plus rendu depuis le 16/11/2026 (lot K7) : la chaine est
+            globale, et cette valeur etait l'empreinte d'une entree sans
+            rapport avec votre recu.
+
+    Merchant:
+      type: object
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        merchantName:
+          type: string
+        receiptCount:
+          type: integer
+        lastReceiptDate:
+          type: string
+          format: date-time
+
+    WebhookEndpoint:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          description: |
+            Événements livrés :
+            - `receipt.created` : un reçu vient d'être créé ;
+            - `receipt.assigned` : le reçu est rattaché à un utilisateur (réclamé
+              via QR ou matché) — **l'événement de référence pour un POS** : il
+              signifie que le ticket a atteint le coffre d'un vrai client.
+
+            La charge utile de chaque événement est publiée :
+            `WebhookReceiptCreatedPayload` et `WebhookReceiptAssignedPayload`.
+
+            **Dépréciés depuis le 16/11/2026 (lot K7) : `receipt.updated` et
+            `receipt.deleted`.** Ils restent acceptés à l'abonnement (pas
+            d'erreur 400), mais ne sont plus jamais émis. Chacun de leurs envois
+            suivait un geste du client ou de son organisation (correction,
+            rangement, règlement, retrait du coffre) et vous apprenait, à la
+            seconde près, ce que le client avait fait. Les lignes de ces
+            événements rangées avant cette date ne sortent plus du journal
+            (`GET /partner/webhooks/events`) et ne se rejouent plus (404).
+            L'état d'un reçu se lit à la demande, `GET /partner/receipts/{id}`,
+            pour le document (que le client peut avoir corrigé). Le
+            rattachement se signale par `receipt.assigned`, quelle que soit la
+            voie (réclamation par QR, rattachement manuel, contact reconnu au
+            dépôt, inscription du client) ; au dépôt, la réponse porte aussi
+            `matched`. Le jalon `assigned` de la piste d'audit ne couvre que la
+            réclamation par QR et le rattachement manuel.
+          items:
+            type: string
+            enum: [receipt.created, receipt.updated, receipt.deleted, receipt.assigned]
+            description: >-
+              `receipt.updated` et `receipt.deleted` sont DEPRECIES depuis le
+              16/11/2026 : acceptes, jamais emis (voir ci-dessus).
+        active:
+          type: boolean
+        environment:
+          type: string
+          enum: [sandbox, production]
+          description: >-
+            Environnement de l'endpoint. Un endpoint sandbox ne recoit QUE les
+            evenements sandbox, un endpoint production QUE les evenements
+            production (l'environnement est aussi emis dans le header
+            X-iTick-Environment et le champ `environment` du payload).
+            Herite a la creation de l'environnement de la requete : celui de la
+            cle API utilisee, ou celui de la session du portail (en-tete
+            `X-iTick-Environment: sandbox` : endpoint sandbox).
+            En sandbox (cle sandbox, ou portail en mode sandbox), seuls les
+            endpoints sandbox sont visibles et modifiables ; un endpoint de
+            production y repond `404`.
+        lastDeliveryAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastDeliveryStatus:
+          type: integer
+          nullable: true
+        failureCount:
+          type: integer
+          description: >-
+            Nombre d'echecs de livraison consecutifs. A 5, l'endpoint est
+            DESACTIVE automatiquement (active=false) et les evenements passent
+            en dead_letter. Reprise : PUT /partner/webhooks/{id} avec
+            {"active": true} (remet ce compteur a zero), puis rejouez les
+            evenements en dead_letter via POST /partner/webhooks/events/{eventId}/replay.
+        lastError:
+          type: string
+          nullable: true
+          description: >-
+            Cause du dernier echec de livraison (ex. "HTTP 500",
+            "SSRF check failed: ...", message de timeout). null = la derniere
+            livraison a reussi.
+        createdAt:
+          type: string
+          format: date-time
+
+    WebhookReceiptCreatedPayload:
+      type: object
+      description: >-
+        Charge utile de `receipt.created` (publiee le 16/11/2026, lot K7). Les
+        donnees sont celles que votre integration a deposees, et rien d'autre.
+      properties:
+        event:
+          type: string
+          enum: [receipt.created]
+        timestamp:
+          type: string
+          format: date-time
+        environment:
+          type: string
+          enum: [sandbox, production]
+          description: Absent seulement sur une livraison anterieure a WH-06.
+        data:
+          type: object
+          properties:
+            receiptId:
+              type: string
+              format: uuid
+            invoiceNumber:
+              type: string
+            merchantName:
+              type: string
+            totalTtc:
+              type: number
+            date:
+              type: string
+              format: date-time
+            currency:
+              type: string
+              example: EUR
+
+    WebhookReceiptAssignedPayload:
+      type: object
+      description: >-
+        Charge utile de `receipt.assigned` (publiee le 16/11/2026, lot K7).
+        Aucune donnee du client : ni identifiant, ni e-mail, ni organisation.
+      properties:
+        event:
+          type: string
+          enum: [receipt.assigned]
+        timestamp:
+          type: string
+          format: date-time
+        environment:
+          type: string
+          enum: [sandbox, production]
+          description: Absent seulement sur une livraison anterieure a WH-06.
+        data:
+          type: object
+          properties:
+            receiptId:
+              type: string
+              format: uuid
+            matched:
+              type: boolean
+
+    WebhookEventLog:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        partnerId:
+          type: string
+        endpointId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+        payload:
+          type: object
+          description: >-
+            Payload livre (event, timestamp, environment, data). Depuis le
+            16/11/2026 (lot K7), `data` est reduit aux cles publiees pour son
+            evenement (WebhookReceiptCreatedPayload, WebhookReceiptAssignedPayload),
+            y compris pour une ligne rangee avant cette date ; les lignes des
+            evenements deprecies ne sont plus rendues.
+        status:
+          type: string
+          enum: [pending, delivered, failed, dead_letter]
+        attempts:
+          type: integer
+        httpStatus:
+          type: integer
+          nullable: true
+          description: Statut HTTP de la derniere tentative (null si erreur reseau/SSRF/timeout)
+        lastError:
+          type: string
+          nullable: true
+          description: Cause du dernier echec de livraison de CET evenement
+        createdAt:
+          type: string
+          format: date-time
+        deliveredAt:
+          type: string
+          format: date-time
+          nullable: true
+        deadLetteredAt:
+          type: string
+          format: date-time
+          nullable: true
+        nextAttemptAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Prochain essai planifie (null = aucun retry planifie)
+
+    QrCodeResult:
+      type: object
+      properties:
+        token:
+          type: string
+          description: "Token unique du QR code"
+        qrCode:
+          type: string
+          description: "QR code encodé (data URL en standard, base64 brut en thermal)"
+        qrCodeUrl:
+          type: string
+          format: uri
+          description: "URL encodée dans le QR code (https://itick.fr/r/{id}?t={token})"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "Date d'expiration du token (7 jours après son émission ; le token est à usage unique)"
+        printText:
+          type: string
+          nullable: true
+          description: "Texte d'accompagnement pour imprimante thermique (thermal uniquement)"
+          example: "Scannez pour récupérer votre ticket dématérialisé"
+        printUrl:
+          type: string
+          nullable: true
+          description: "URL courte pour affichage texte sous le QR (thermal uniquement)"
+          example: "itick.fr/r/{id}"
+
+    PaginatedResponse:
+      type: object
+      properties:
+        page:
+          type: integer
+        perPage:
+          type: integer
+        total:
+          type: integer
+
+    Error:
+      type: object
+      description: >-
+        La forme UNIQUE d'une erreur du rail des caisses, partout. `error` est un code stable (la liste complete et la page de chaque code :
+        `docUrl`). `message` est la phrase en francais. `requestId` est l'identifiant de la requete : le meme que l'en-tete `X-Request-Id` de la reponse,
+        fabrique par ITICK (celui que vous envoyez n'est jamais recopie) ; donnez-le au support. Selon la route, des champs utiles s'ajoutent :
+        `details` (les champs refuses), `retryAfter` (secondes, pour un 429), `scope` (le droit exige), `existingReceiptId` (un doublon).
+      required: [error, message, requestId, docUrl]
+      properties:
+        error: { type: string, description: 'Code stable en majuscules (ex. API_KEY_MISSING, VALIDATION_ERROR, DUPLICATE_RECEIPT_DETECTED)' }
+        message: { type: string, description: 'Phrase en francais, la meme pour un code donne' }
+        requestId: { type: string, description: 'Identifiant de la requete, ex. req_0123456789abcdef01234567' }
+        docUrl: { type: string, format: uri, description: 'La page de ce code d''erreur' }
+        details:
+          type: array
+          nullable: true
+          items: {}
+        retryAfter: { type: integer, description: 'Secondes a attendre (429)' }
+        scope: { type: string, description: 'Le droit que la cle devrait porter (403 INSUFFICIENT_SCOPE)' }
+        existingReceiptId: { type: string, description: 'Le recu deja depose (409 DUPLICATE_RECEIPT_DETECTED)' }
+        code: { type: string, description: 'Meme valeur que `error`, present sur certaines routes (compatibilite)' }
+        validEvents: { type: array, items: { type: string }, description: 'Les evenements d''alerte permis (400 VALIDATION_ERROR sur les evenements)' }
+
+    ChecklistStep:
+      type: object
+      description: Etat d'une des six etapes de la checklist d'onboarding.
+      properties:
+        completed:
+          type: boolean
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+    ReceiptPatchRequest:
+      type: object
+      description: >-
+        Les champs d'un reçu qu'on peut corriger. Tous sont facultatifs : un champ
+        absent ne change pas. Les clés inconnues sont ignorées.
+      properties:
+        merchantName: { type: string, maxLength: 255, description: 'Nom du commerce sur le reçu. Jamais null.' }
+        invoiceNumber: { type: string, description: 'Numéro du ticket, en texte.' }
+        date: { type: string, format: date-time, description: 'ISO 8601, par exemple 2026-09-05T10:00:00Z.' }
+        totalHt: { type: number, description: 'Deux décimales au plus.' }
+        totalVat: { type: number, description: 'Deux décimales au plus.' }
+        totalTtc: { type: number, description: 'Deux décimales au plus. HT + TVA doit faire TTC au centime.' }
+        items:
+          type: array
+          maxItems: 200
+          description: 'Remplace les lignes du reçu. Une clé inconnue dans une ligne est retirée.'
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string, maxLength: 5000 }
+              description: { type: string, maxLength: 5000, nullable: true }
+              lineNumber: { type: integer, minimum: 1, nullable: true }
+              quantity: { type: number, nullable: true }
+              unitPriceHt: { type: number, nullable: true }
+              vatRate: { type: number, nullable: true }
+              discount: { type: number, nullable: true }
+              vatAmount: { type: number, nullable: true }
+              totalHt: { type: number, nullable: true }
+              totalTtc: { type: number, nullable: true }
+              sku: { type: string, maxLength: 255, nullable: true }
+              unitOfMeasure: { type: string, maxLength: 255, nullable: true }
+              taxCategoryCode: { type: string, maxLength: 255, nullable: true }
+              itemIdentifier: { type: string, maxLength: 255, nullable: true }
+              buyerItemIdentifier: { type: string, maxLength: 255, nullable: true }
+        vatBreakdown:
+          type: array
+          maxItems: 200
+          description: 'Remplace le détail de la TVA. Chaque ligne a ses trois nombres.'
+          items:
+            type: object
+            required: [rate, baseHt, vatAmount]
+            properties:
+              rate: { type: number, description: 'Taux de TVA en %' }
+              baseHt: { type: number }
+              vatAmount: { type: number }
+              totalTtc: { type: number, nullable: true }
+        buyerName: { type: string, nullable: true }
+        buyerSiret: { type: string, maxLength: 14, nullable: true }
+        buyerVatNumber: { type: string, nullable: true }
+        buyerAddress:
+          type: object
+          nullable: true
+          description: 'Adresse de l''acheteur. null l''efface.'
+          properties:
+            line1: { type: string, maxLength: 255, nullable: true }
+            line2: { type: string, maxLength: 255, nullable: true }
+            street1: { type: string, maxLength: 255, nullable: true }
+            street2: { type: string, maxLength: 255, nullable: true }
+            raw: { type: string, maxLength: 255, nullable: true }
+            postalCode: { type: string, maxLength: 255, nullable: true }
+            zipCode: { type: string, maxLength: 255, nullable: true }
+            city: { type: string, maxLength: 255, nullable: true }
+            country: { type: string, maxLength: 255, nullable: true }
+            address: { type: string, maxLength: 255, nullable: true }
+    ReceiptPatchResult:
+      type: object
+      properties:
+        status: { type: string, enum: [updated] }
+        receiptId: { type: string, format: uuid }
+    FacturXResult:
+      type: object
+      properties:
+        receiptId: { type: string, format: uuid }
+        pdf: { type: string, format: byte, description: 'Le PDF du Factur-X, en base64.' }
+        xml: { type: string, description: 'Le XML CII EN 16931 du Factur-X.' }
+        format: { type: string, example: 'Factur-X/ZUGFeRD EN16931' }
+    QrTokenItem:
+      type: object
+      properties:
+        token: { type: string, description: 'Jeton unique du QR (usage unique).' }
+        qrCodeUrl: { type: string, format: uri, description: 'Adresse à mettre dans le QR : https://itick.fr/r/{id du reçu}?t={jeton}.' }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        claimed: { type: boolean, description: 'true si le jeton a déjà servi.' }
+        claimedAt: { type: string, format: date-time, nullable: true }
+    QrTokenList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/QrTokenItem'
+    MerchantCreateForm:
+      type: object
+      required: [email, phone, name, sector, siret, address1, city, country, postalCode]
+      properties:
+        email: { type: string, format: email, description: 'Mis en minuscules.' }
+        phone: { type: string }
+        name: { type: string }
+        sector:
+          type: string
+          enum: [retail, food_and_beverage, hospitality, healthcare, education, technology, financial_services, real_estate, manufacturing, construction, transportation, automotive, entertainment, professional_services, beauty_and_wellness, fitness_and_sports, agriculture, energy, telecommunications, media_and_publishing, fashion_and_apparel, home_and_garden, electronics, pharmacy, insurance, legal_services, consulting, marketing_and_advertising, ecommerce, nonprofit, other]
+        siret: { type: string, description: 'SIRET du commerce : 14 chiffres, clé de Luhn valide ; espaces, points et tirets entre les chiffres acceptés.' }
+        address1: { type: string }
+        address2: { type: string }
+        city: { type: string }
+        country: { type: string }
+        postalCode: { type: string }
+        logo: { type: string, format: binary, description: 'Facultatif. JPEG, PNG ou WebP, 10 Mo au plus.' }
+    MerchantUpdateForm:
+      type: object
+      properties:
+        name: { type: string }
+        address1: { type: string }
+        address2: { type: string }
+        city: { type: string }
+        country: { type: string }
+        postalCode: { type: string }
+        status: { type: string, enum: [active, inactive] }
+        logo: { type: string, format: binary, description: 'Facultatif. JPEG, PNG ou WebP, 10 Mo au plus.' }
+    MerchantLogoForm:
+      type: object
+      required: [logo]
+      properties:
+        logo: { type: string, format: binary, description: 'JPEG, PNG ou WebP, 10 Mo au plus.' }
+    MerchantLogoResult:
+      type: object
+      properties:
+        logo: { type: string, nullable: true, description: 'Le logo enregistré.' }
+    PartnerMerchant:
+      type: object
+      description: 'La fiche d''un commerce, telle que l''API la rend.'
+      properties:
+        id: { type: string, format: uuid }
+        providerId: { type: string, nullable: true }
+        environment: { type: string, enum: [sandbox, production] }
+        email: { type: string, format: email }
+        phone: { type: string }
+        logo: { type: string, nullable: true }
+        name: { type: string }
+        sector: { type: string }
+        siret: { type: string, description: 'En 14 chiffres, sans séparateur.' }
+        address1: { type: string }
+        address2: { type: string, nullable: true }
+        city: { type: string }
+        country: { type: string }
+        postalCode: { type: string }
+        status: { type: string, enum: [active, inactive] }
+        vatNumber: { type: string, nullable: true }
+        nafCode: { type: string, nullable: true }
+        legalForm: { type: string, nullable: true }
+        rcsNumber: { type: string, nullable: true }
+        registrationCity: { type: string, nullable: true }
+    ApiKeyItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        keyPrefix: { type: string, description: 'Les 12 premiers signes de la clé, pour la reconnaître.' }
+        label: { type: string, nullable: true }
+        scopes: { type: array, items: { type: string } }
+        environment: { type: string, enum: [sandbox, production] }
+        active: { type: boolean, description: 'false une fois la clé révoquée.' }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+    ApiKeyList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApiKeyItem'
+    ApiKeyCreateRequest:
+      type: object
+      description: 'Tous les champs sont facultatifs, mais le corps ne doit pas être vide.'
+      properties:
+        label: { type: string, maxLength: 128, nullable: true, description: 'Nom de la clé.' }
+        scopes:
+          type: array
+          maxItems: 32
+          nullable: true
+          description: 'Droits de la clé, au plus ceux de la clé qui appelle. Sans cette liste : les droits par défaut.'
+          items: { type: string, minLength: 1, maxLength: 64 }
+        environment:
+          type: string
+          enum: [sandbox, production]
+          default: production
+          description: 'Une clé d''essai ne peut créer qu''une clé d''essai.'
+    ApiKeyCreated:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, description: 'La clé complète. Montrée UNE SEULE FOIS, dans cette réponse.' }
+        keyPrefix: { type: string }
+        label: { type: string, nullable: true }
+        scopes: { type: array, items: { type: string } }
+        environment: { type: string, enum: [sandbox, production] }
+        createdAt: { type: string, format: date-time }
+    ApiKeyRotated:
+      allOf:
+        - $ref: '#/components/schemas/ApiKeyCreated'
+        - type: object
+          properties:
+            revokedKeyId: { type: string, format: uuid, description: 'L''identifiant de l''ancienne clé, révoquée.' }
+    PartnerAnalyticsPeriod:
+      type: object
+      properties:
+        id: { type: string, description: 'Absent quand le mois n''a pas d''enregistrement.' }
+        partnerId: { type: string }
+        period: { type: string, example: '2026-11' }
+        receiptsCount: { type: integer }
+        qrScansCount: { type: integer }
+        webhookDeliveries: { type: integer }
+        webhookFailures: { type: integer }
+        uniqueMerchants: { type: integer }
+        updatedAt: { type: string, format: date-time, description: 'Absent quand le mois n''a pas d''enregistrement.' }
+    PartnerAnalyticsList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PartnerAnalyticsPeriod'
+
+paths:
+  /receipts/providers:
+    post:
+      summary: Pousser un reçu (réception ITICK)
+      operationId: pushReceipt
+      description: |
+        **Le cœur de l'intégration.** Envoie un reçu/ticket à ITICK, qui
+        l'horodate (RFC3161, parfois en différé), l'inscrit dans la piste d'audit et le route vers le bon utilisateur
+        final (matching par `customerEmail` / `customerPhone`, ou salle
+        d'attente + QR si l'utilisateur n'a pas encore de compte).
+
+        **Envoyez les données du ticket.** Une caisse envoie ses tickets en
+        **mode structuré** : les lignes `items[]` et les champs obligatoires. ITICK
+        calcule les totaux et la TVA ; en mode structuré, il ne lit pas le document
+        joint, et il ne faut pas compter sur lui pour relire les tickets de votre
+        caisse. **Joignez toujours le ticket en PDF ou en image** dans
+        `documentPdf` : il est joint au reçu comme document original, en plus des
+        données, pas à leur place (sans `items`, l'envoi est un document seul).
+        L'API n'exige pas `documentPdf`, mais on le demande à chaque caisse.
+        Formats attendus : PDF, JPEG, PNG ou WebP ; un fichier que le stockage ne
+        reconnaît pas, ou ne peut pas ranger, n'est pas gardé, sans erreur : la
+        réponse reste 201.
+
+        Deux modes, détectés automatiquement d'après le corps envoyé :
+
+        - **Mode structuré** (le mode d'une caisse) : vous fournissez `items[]`,
+          et toujours le ticket en PDF ou en image dans `documentPdf` (l'API ne
+          l'exige pas). Aucune lecture nécessaire. Chemin « qualité ».
+        - **Mode simple** (document seul, hors intégration de caisse) : vous
+          fournissez seulement `documentPdf` (PDF ou image en base64) +
+          `customerEmail`. ITICK lit le document par OCR ; avec une clé d'essai la
+          lecture est simulée. Ce n'est pas un choix égal au mode structuré : ne
+          bâtissez pas votre intégration dessus.
+
+        `items` présent → structuré. `items` absent + `documentPdf` présent →
+        simple. Ni l'un ni l'autre → `400 MODE_REQUIRED`.
+
+        **Idempotence** : envoyez un header `Idempotency-Key` (UUID de votre
+        côté) pour qu'un retry réseau ne crée pas de doublon — la réponse est
+        rejouée 24 h à l'identique, avec l'en-tête `X-Idempotency-Replay: true`. `externalId` fournit une déduplication
+        métier par éditeur, par commerce et par environnement en mode structuré (409 si déjà vue pour ce commerce).
+
+        **Commerces d'essai (sandbox)** : avec une clé d'essai, CHAQUE éditeur a SES
+        commerces d'essai, jamais partagés. Le SIRET d'exemple de cette
+        documentation (`73282932000074`) marche pour tous les éditeurs : le premier
+        envoi de votre compte crée VOTRE commerce d'essai à ce SIRET, les suivants le
+        retrouvent. Une clé d'essai ne lit ni ne modifie un commerce de production
+        (le commerce réel qui porte le même SIRET n'est ni consulté, ni réclamé, ni
+        numéroté, ni modifié), et ne voit pas les commerces d'essai des autres
+        éditeurs. Le numéro de facture d'un reçu d'essai est
+        `SANDBOX-<SIRET>-<5 chiffres>` (exemple `SANDBOX-73282932000074-00001`),
+        sur la suite de votre commerce d'essai, hors de toute suite réelle.
+
+        **Déduplication** : avec `externalId`, votre identifiant est la SEULE
+        clé d'unicité (409 s'il est déjà vu dans le même environnement) — deux
+        ventes distinctes au même montant le même jour passent. Sans
+        `externalId`, ITICK applique un filet heuristique : même commerçant +
+        même montant + même client (si fourni) le même jour ; sans client,
+        même commerçant + même montant + même `date` à la seconde (signature
+        d'un rejeu). **Fournissez toujours `externalId`.**
+      tags: [Ingestion]
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema: { type: string, maxLength: 256 }
+          description: Clé d'idempotence (rejeu 24 h). Recommandé sur tout POST.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushReceiptRequest'
+            examples:
+              structuré:
+                summary: Mode structuré (items ; ajoutez-y documentPdf, le ticket en PDF ou en image)
+                value:
+                  date: '2026-07-06T10:00:00Z'
+                  merchantSiret: '73282932000074'
+                  merchantName: 'Le Café du Coin'
+                  merchantEmail: 'contact@lecafe.fr'
+                  merchantPhone: '+33100000000'
+                  items:
+                    - { name: 'Expresso', quantity: 2, unitPriceHt: 1.5, vatRate: 10 }
+                  customerEmail: 'client@example.com'
+              simple:
+                summary: Document seul (documentPdf), hors intégration de caisse
+                value:
+                  documentPdf: 'JVBERi0xLjQK'
+                  totalTtc: 12.5
+                  customerEmail: 'client@example.com'
+      responses:
+        '201':
+          description: Reçu créé dans ITICK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushReceiptResult'
+              examples:
+                client rattache:
+                  summary: Client déjà utilisateur ITICK — rattachement direct
+                  value:
+                    receiptId: '3f2b1c44-0e6a-4b8d-9f31-8c2a77d51e90'
+                    invoiceNumber: 'SANDBOX-73282932000074-00001'
+                    matched: true
+                    environment: sandbox
+                    totals:
+                      totalHt: 3
+                      totalVat: 0.3
+                      totalTtc: 3.3
+                      currency: EUR
+                client non rattache (mecanisme d'acquisition):
+                  summary: >-
+                    Client inconnu : ITICK renvoie le QR a presenter. C'est TOUT
+                    le mecanisme d'acquisition — ne l'ignorez pas.
+                  value:
+                    receiptId: '9c1d7e02-5a44-4d19-b3f7-1e6c2a90bb34'
+                    invoiceNumber: 'SANDBOX-73282932000074-00002'
+                    matched: false
+                    environment: sandbox
+                    totals:
+                      totalHt: 3
+                      totalVat: 0.3
+                      totalTtc: 3.3
+                      currency: EUR
+                    qrCode: 'data:image/png;base64,iVBORw0KGgo…'
+                    qrCodeUrl: 'https://itick.fr/r/9c1d7e02?t=a1b2c3…'
+                    qrToken: 'a1b2c3d4e5f6…'
+        '400':
+          description: |
+            Requête invalide. `error` ∈ `MODE_REQUIRED` (ni items ni documentPdf),
+            `VALIDATION_ERROR` (payload malformé ; depuis le 05/10/2026, une
+            `date` hors ISO 8601, par exemple « 05/09/2026 », est refusée sur
+            ce code au lieu d'être lue au 9 mai), `DOCUMENT_PDF_TOO_LARGE`,
+            `UNSUPPORTED_DOCUMENT_FORMAT` (document seul), `INVALID_CHANNEL` (customerEmail ET
+            customerPhone fournis — n'en donnez qu'un), `INVALID_USER_ROLE`
+            (l'e-mail ou le téléphone du client correspond à un compte qui n'est
+            pas un compte utilisateur).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngressError' }
+        '401':
+          description: Clé API absente ou invalide.
+        '404':
+          description: >-
+            `MERCHANT_NOT_FOUND` — aucun commerçant ne correspond au SIRET
+            fourni.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngressError' }
+        '409':
+          description: Doublon détecté (même `externalId` ou même document déjà poussé).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/IngressError'
+                  - type: object
+                    properties:
+                      existingReceiptId: { type: string, format: uuid }
+        '422':
+          description: |
+            Trois cas.
+            1. Mode simple : document illisible par l'OCR. Si un `totalTtc`
+            était fourni, un brouillon minimal est quand même créé (`receiptId` présent).
+            2. Mode structuré, `BUYER_SIRET_ROUTING_SUSPENDED` (depuis le 2026-09-23) : un
+            `buyerSiret` valide (9 ou 14 chiffres) est refusé, quelle que soit l'entreprise
+            qu'il désigne, tant que la livraison par SIRET est suspendue. Rien n'est enregistré ;
+            renvoyez sans `buyerSiret`, avec une NOUVELLE `Idempotency-Key` (la réponse est
+            gardée 24 h pour la même clé).
+            3. Mode structuré, `MERCHANT_SIRET_INVALID` (depuis le 2026-11-15) : `merchantSiret`
+            n'est pas un SIRET (14 chiffres, clé de Luhn valide ; espaces, points et tirets entre
+            les chiffres acceptés). Le contrôle précède toute écriture : aucun commerçant n'est
+            créé ni réclamé, aucun numéro de facture n'est consommé, rien n'est enregistré.
+            Renvoyez avec le SIRET corrigé ET une NOUVELLE `Idempotency-Key` (la réponse est
+            gardée 24 h pour la même clé).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/IngressError'
+                  - type: object
+                    properties:
+                      receiptId: { type: string, format: uuid, nullable: true }
+        '429':
+          description: Rate limit dépassé (voir headers `X-RateLimit-*` / `Retry-After`).
+
+  /receipts/providers/batch:
+    post:
+      summary: Pousser un lot de reçus (jusqu'à 100)
+      operationId: pushReceiptBatch
+      description: |
+        Ingestion en masse : jusqu'à 100 reçus par requête, chacun structuré (le mode
+        d'une caisse) ou, hors intégration de caisse, document seul (lot hétérogène
+        accepté). Chaque item passe la même logique que la
+        route unitaire (dédup, PAF, matching, webhooks). Réponse Multi-Status :
+        `200` si tout est créé, `207` s'il y a au moins un échec — chaque item
+        porte son propre statut.
+      tags: [Ingestion]
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema: { type: string, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [receipts]
+              properties:
+                receipts:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    $ref: '#/components/schemas/PushReceiptRequest'
+      responses:
+        '200':
+          description: Tous les reçus ont été créés.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushBatchResult' }
+        '207':
+          description: >-
+            Succès partiel — voir le statut par item. Un item dont `merchantSiret` n'est
+            pas un SIRET (14 chiffres, clé de Luhn valide) est en `status: error` avec
+            `error: MERCHANT_SIRET_INVALID` (le même refus que le 422 de la route
+            unitaire, depuis le 2026-11-15) : rien n'est enregistré pour cet item, les
+            autres items sont créés. Renvoyez l'item avec le SIRET corrigé dans un
+            NOUVEAU lot, avec une NOUVELLE `Idempotency-Key`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushBatchResult' }
+        '400':
+          description: >-
+            Enveloppe invalide (`receipts` absent, vide ou > 100 items). Les erreurs
+            PAR ITEM ne sont jamais en 400 — elles sont dans le 207, item par item
+            (`status: error`, `error: VALIDATION_ERROR`, `details[]` avec le chemin
+            du champ).
+        '401':
+          description: Clé API absente ou invalide.
+
+  /partner/receipts:
+    get:
+      summary: Liste des receipts du partenaire
+      operationId: listReceipts
+      description: |
+        Retourne la liste paginee des receipts pousses par ce partenaire.
+        Seuls les receipts crees via l'API Ingress de ce provider sont visibles.
+        Chaque element porte les seules proprietes du schema Receipt (depuis
+        le 16/11/2026, lot K7 : aucune donnee du client qui a reclame le recu).
+      tags: [Receipts]
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: perPage
+          in: query
+          description: Une valeur illisible, nulle ou négative rend la valeur par défaut (20) ; au-delà de 100, 100 (précisé le 2026-10-10 ; avant, une valeur illisible rendait une erreur 500).
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+        - name: createdFrom
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: createdTo
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Liste paginee des receipts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Receipt'
+        '400':
+          description: |
+            `VALIDATION_ERROR` : `createdFrom` ou `createdTo` n'est pas une date
+            ISO 8601 (`format: date-time`, ex. 2026-09-05T10:00:00Z). Depuis le
+            05/10/2026 ; avant, une autre forme filtrait sur une date fausse.
+        '401':
+          description: Cle API invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limit depasse
+
+  /partner/receipts/{id}:
+    patch:
+      summary: Corriger un reçu pas encore réclamé
+      operationId: patchReceipt
+      description: |
+        Corrige en partie un reçu que votre intégration a déposé, tant que son
+        client ne l'a pas réclamé. Vous n'envoyez que les champs à changer ; les
+        autres ne bougent pas. Le corps est un objet JSON.
+
+        **Droit demandé** : `receipts:write`.
+
+        **Ce que la route refuse**
+        - un reçu déjà réclamé par son client : `409 RECEIPT_CLAIMED`, rien n'est écrit ;
+        - un reçu qui n'est pas le vôtre, qui n'existe pas, ou qui est de l'autre
+          environnement que votre clé : `404 NOT_FOUND` (la réponse ne dit pas qu'il existe) ;
+        - des montants qui ne s'accordent pas : si la correction porte au moins un
+          des trois montants, il faut que `totalHt` + `totalVat` = `totalTtc` au
+          centime (en comptant les montants gardés pour ceux que vous n'envoyez pas),
+          sinon `422 MONTANTS_INCOHERENTS` ; envoyez les trois montants ensemble ;
+        - une forme invalide : `400` avec le code du champ en cause. Un montant a
+          deux décimales au plus ; `merchantName` fait 255 caractères au plus ;
+          `items` et `vatBreakdown` ont 200 lignes au plus ; un champ texte ne
+          contient jamais le caractère nul.
+
+        Les clés inconnues dans `items`, `vatBreakdown` et `buyerAddress` sont
+        retirées sans erreur. Une date doit être au format ISO 8601
+        (par exemple `2026-09-05T10:00:00Z`).
+
+        Si la base refuse l'écriture, la réponse est `503 CORRECTION_NON_ENREGISTREE` :
+        rien n'a été écrit, vous pouvez renvoyer la même requête un peu plus tard.
+
+        **Essai (sandbox) et réel** : une clé d'essai ne corrige que des reçus
+        d'essai, une clé du réel que des reçus du réel. Le reste est identique.
+        Chaque correction laisse une trace dans la piste d'audit du reçu
+        (`RECEIPT_PATCHED_BY_PROVIDER`).
+      tags: [Receipts]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptPatchRequest'
+            examples:
+              corriger le nom du commerce:
+                value:
+                  merchantName: 'Le Café du Coin'
+              corriger les trois montants:
+                value:
+                  totalHt: 3
+                  totalVat: 0.3
+                  totalTtc: 3.3
+      responses:
+        '200':
+          description: Reçu corrigé.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptPatchResult'
+        '400':
+          description: |
+            Corps refusé. `error` vaut l'un de : `BODY_INVALID` (le corps n'est pas
+            un objet JSON), `VALIDATION_ERROR` (`date` hors ISO 8601, ou corps vide),
+            `MERCHANT_NAME_INVALID`, `INVOICE_NUMBER_INVALID`, `AMOUNT_INVALID`,
+            `BUYER_FIELD_INVALID`, `ITEMS_INVALID`, `ITEM_NAME_INVALID`,
+            `ITEM_FIELD_INVALID`, `VAT_BREAKDOWN_INVALID`, `NUL_CHARACTER_INVALID`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `receipts:write` (`INSUFFICIENT_SCOPE`, champ `scope`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : reçu inconnu, d''un autre éditeur, ou de l''autre environnement (essai ou réel).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`RECEIPT_CLAIMED` : le reçu a déjà été réclamé par son client, il ne peut plus être corrigé.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`MONTANTS_INCOHERENTS` : `totalHt` + `totalVat` ne font pas `totalTtc` au centime. Rien n''est écrit.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: '`CORRECTION_NON_ENREGISTREE` : la base n''a pas pu enregistrer. Rien n''a été écrit ; renvoyez la même requête plus tard.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      summary: Detail d'un receipt
+      operationId: getReceipt
+      description: |
+        Retourne le detail complet d'un receipt avec toutes ses donnees
+        (champs EN16931, horodatage RFC3161). Les proprietes rendues sont
+        celles du schema Receipt, et aucune autre (depuis le 16/11/2026, lot
+        K7). Limite connue, ecrite au schema Receipt : une fois le recu
+        rattache, le detail rend l'etat COURANT, que le client peut avoir
+        corrige.
+      tags: [Receipts]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Detail du receipt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '404':
+          description: Receipt non trouve ou non accessible
+
+  /partner/receipts/{id}/certificate:
+    get:
+      summary: Jeton d'horodatage RFC3161 d'un receipt
+      operationId: getReceiptCertificate
+      description: |
+        Retourne le jeton d'horodatage RFC3161 (preuve temporelle).
+        Si le receipt n'a pas encore ete horodate, `timestamped` sera `false`.
+        Un recu de SANDBOX n'est jamais horodate : sans jeton, la reponse porte
+        `timestamped: false` et `reason: sandbox`.
+      tags: [Certificates]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Jeton d'horodatage RFC3161
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Certificate'
+        '404':
+          description: Receipt non trouve
+
+  /partner/receipts/{id}/audit-trail:
+    get:
+      summary: Piste d'audit d'un receipt (PAF)
+      operationId: getReceiptAuditTrail
+      description: |
+        Retourne, dans l'ordre chronologique, VOS gestes sur ce receipt
+        (depot, corrections) et ses jalons (cachete de nouveau, rattache au
+        coffre d'un client). Vos gestes portent leur empreinte SHA-256 de la
+        Piste d'Audit Fiable. Depuis le 16/11/2026 (lot K7), les gestes du
+        client et de son organisation n'y figurent plus : voir AuditEntry.
+      tags: [Audit]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Piste d'audit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  receiptId:
+                    type: string
+                  entries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEntry'
+        '404':
+          description: Receipt non trouve
+
+  /partner/receipts/{id}/qr:
+    get:
+      summary: Lister les QR codes d'un reçu
+      operationId: listReceiptQr
+      description: |
+        Liste les QR codes déjà créés pour ce reçu (voir `POST /partner/receipts/{id}/qr`
+        pour en créer). Pour chacun : le jeton, l'adresse à mettre dans le QR, les
+        dates de création et d'expiration, et s'il a déjà été utilisé (`claimed`).
+        Un jeton est à usage unique.
+
+        **Droit demandé** : `receipts:read`.
+
+        La liste ne rend pas l'image du QR : seulement le jeton et l'adresse
+        (`qrCodeUrl`). Pour une image, créez un QR avec `POST /partner/receipts/{id}/qr`.
+
+        **Essai (sandbox) et réel** : une clé d'essai ne lit que les reçus d'essai,
+        une clé du réel que ceux du réel ; l'autre environnement répond `404 NOT_FOUND`.
+      tags: [QR Codes]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Les QR codes du reçu (liste vide s'il n'y en a aucun).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QrTokenList'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `receipts:read` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : reçu inconnu, d''un autre éditeur, ou de l''autre environnement.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Générer des QR codes pour un receipt
+      operationId: createReceiptQr
+      description: |
+        Génère un ou plusieurs QR codes pour un receipt. Chaque QR code contient
+        un token unique, valide 7 jours. Maximum 12 tokens par receipt.
+
+        ⚠️ Le token est à USAGE UNIQUE (depuis le 15/12/2026 ; il valait 30 jours
+        et servait plusieurs fois avant) : dès qu'un compte l'a utilisé, il n'est
+        plus valable pour un autre compte. Un reçu non encore rattaché va au
+        premier compte qui scanne le QR ; si le reçu appartient déjà à un autre
+        compte, le scan est refusé (`QR_CODE_ALREADY_CLAIMED`) et ne donne aucun
+        accès. Les QR déjà émis gardent leur date d'expiration d'origine, mais
+        sont eux aussi à usage unique.
+
+        **Deux formats disponibles :**
+        - `standard` (défaut) : Data URL PNG (`data:image/png;base64,...`), idéal pour affichage web
+        - `thermal` : Base64 PNG brut (sans préfixe data URL), optimisé pour imprimantes thermiques POS (58mm/80mm)
+
+        En mode `thermal`, la réponse inclut `printText` et `printUrl` pour l'intégration ESC/POS.
+        Le texte et l'URL ne sont PAS intégrés dans l'image QR — le SDK POS les affiche séparément.
+      tags: [QR Codes]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 12
+                  default: 1
+                  description: "Nombre de QR codes à générer"
+                format:
+                  type: string
+                  enum: [standard, thermal]
+                  default: standard
+                  description: "Format de sortie (standard = data URL, thermal = base64 brut)"
+                width:
+                  type: integer
+                  minimum: 50
+                  maximum: 1000
+                  description: "Largeur en pixels (défaut : 300 standard, 200 thermal)"
+      responses:
+        '201':
+          description: QR codes générés
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/QrCodeResult'
+        '400':
+          description: Paramètres invalides (format inconnu, width hors limites)
+        '404':
+          description: Receipt non trouvé ou non accessible
+        '409':
+          description: >-
+            `QR_MAX_TOKENS_REACHED` : limite de 12 tokens VALIDES atteinte (les
+            tokens expirés ou révoqués ne comptent plus, depuis le 03/09/2026 ;
+            ni les tokens déjà utilisés, depuis le 15/12/2026) ;
+            `RECEIPT_NOT_CLAIMABLE` : le reçu appartient à une organisation et
+            n'a plus de propriétaire (retiré par un membre), ou il a été
+            supprimé — il n'est plus réclamable, aucun QR ne peut être émis
+            pour lui.
+
+  /partner/billing-identity:
+    get:
+      summary: Identite de facturation d'un client
+      operationId: getBillingIdentity
+      security:
+        - ApiKeyAuth: []
+      description: |
+        Resout un SIREN (9 chiffres) ou un SIRET (14 chiffres) en identite de
+        facturation publique, pour afficher le nom du client au moment de
+        l'encaissement et pre-remplir la facture.
+
+        Toutes les donnees viennent de la base SIRENE, qui est publique. Cette
+        route ne dit JAMAIS si l'entreprise a un compte iTick.
+
+        `identityStatus` a cinq valeurs, et chacune appelle une conduite
+        differente en caisse :
+          * `known`              : afficher le nom, pre-remplir la facture ;
+          * `unknown`            : l'entreprise n'existe pas, demander au client ;
+          * `ceased`             : elle est RADIEE, ne pas facturer sans verifier ;
+          * `restricted`         : l'INSEE masque ses donnees a la demande du
+                                   titulaire, c'est au client de les donner ;
+          * `lookup_unavailable` : notre service n'a pas pu repondre. Ce n'est
+                                   PAS `unknown` : dire qu'une entreprise
+                                   n'existe pas quand on n'a pas su demander
+                                   serait un mensonge.
+
+        `company` vaut `null` des que `identityStatus` n'est pas `known`.
+
+        ATTENTION sur le numero de TVA : il vaut `null` quand l'entreprise n'en
+        a pas (franchise en base, association) — environ quatre entrepreneurs
+        individuels sur cinq. Il n'est JAMAIS calcule a partir du SIREN :
+        inscrire un numero fabrique sur une facture est une erreur de
+        conformite. `vatNumberSource` dit d'ou il vient.
+
+        `addressKind` precise si l'adresse est celle du SIEGE ou de
+        l'ETABLISSEMENT demande. Un SIRET d'etablissement secondaire renvoie
+        l'adresse de cet etablissement.
+
+        `address.country` vaut `FR` ou `null` — jamais devine. La norme EN16931
+        (BR-57) exige un code pays sur une adresse de livraison ; quand
+        l'etablissement est a l'etranger, l'INSEE le code sur sa propre
+        nomenclature et le libelle est rendu dans `countryLabel`.
+      tags: [Merchants]
+      parameters:
+        - name: siren
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9]{9}([0-9]{5})?$'
+          description: SIREN (9 chiffres) ou SIRET (14 chiffres). Les separateurs sont ignores.
+          example: '552100554'
+      responses:
+        '200':
+          description: Identite resolue, ou statut expliquant pourquoi elle ne l'est pas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [identifier, identityStatus, company]
+                properties:
+                  identifier:
+                    type: object
+                    properties:
+                      siren:
+                        type: string
+                        example: '552100554'
+                      siret:
+                        type: string
+                        nullable: true
+                        example: '55210055400013'
+                  identityStatus:
+                    type: string
+                    enum: [known, unknown, ceased, restricted, lookup_unavailable]
+                  company:
+                    type: object
+                    nullable: true
+                    properties:
+                      legalName:
+                        type: string
+                        nullable: true
+                        example: LAMBERT ARCHITECTURE
+                      legalForm:
+                        type: string
+                        nullable: true
+                      nafCode:
+                        type: string
+                        nullable: true
+                      vatNumber:
+                        type: string
+                        nullable: true
+                        example: FR96552100554
+                      vatNumberSource:
+                        type: string
+                        enum: [dgfip, none]
+                      addressKind:
+                        type: string
+                        enum: [registered_office, establishment]
+                      address:
+                        type: object
+                        properties:
+                          street:
+                            type: string
+                            nullable: true
+                          postalCode:
+                            type: string
+                            nullable: true
+                          city:
+                            type: string
+                            nullable: true
+                          country:
+                            type: string
+                            nullable: true
+                            enum: ['FR', null]
+                          countryLabel:
+                            type: string
+                            nullable: true
+        '401':
+          description: Cle API absente, invalide ou revoquee
+        '403':
+          description: |
+            La cle ne porte pas le scope `billing-identity:read`. Les cles
+            creees ou actives depuis le 2026-09-03 l'ont par defaut ; une cle
+            aux scopes restreints doit se le voir accorder explicitement.
+        '400':
+          description: Le parametre `siren` n'est ni un SIREN ni un SIRET
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: INVALID_IDENTIFIER
+                  message:
+                    type: string
+
+  /partner/merchants:
+    post:
+      summary: Créer un commerce
+      operationId: createMerchant
+      description: |
+        Crée un commerce rattaché à votre compte éditeur. Le corps est envoyé en
+        **multipart/form-data** (pas en JSON : un corps JSON répond `400 VALIDATION_ERROR`).
+        Le logo est facultatif : champ fichier `logo` (JPEG, PNG ou WebP, 10 Mo au plus ;
+        un fichier d'un autre type est ignoré sans erreur et le commerce est créé sans logo).
+
+        **Droit demandé** : `merchants:write`.
+
+        Le SIRET est lu comme pour le dépôt de reçus : 14 chiffres, clé de Luhn
+        valide, espaces, points et tirets entre les chiffres acceptés ; le commerce
+        est rangé avec le SIRET en 14 chiffres. Un SIRET faux répond
+        `422 MERCHANT_SIRET_INVALID`, rien n'est écrit.
+
+        **Essai (sandbox) et réel** : le commerce créé est de l'environnement de
+        votre clé, jamais lu dans le corps.
+        - Avec une clé d'essai, le commerce est à vous seul, jamais partagé avec un
+          autre éditeur, et l'unicité ne se juge que parmi vos commerces d'essai
+          (par SIRET).
+        - Avec une clé du réel, l'e-mail, le téléphone et le SIRET doivent être
+          nouveaux : un doublon est refusé en `400`.
+
+        Avec une clé d'essai, l'appel coche l'étape « commerçant créé » de la
+        checklist d'onboarding (`GET /partner/onboarding`).
+      tags: [Merchants]
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MerchantCreateForm'
+      responses:
+        '201':
+          description: Commerce créé. La réponse est la fiche du commerce.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerMerchant'
+        '400':
+          description: |
+            `VALIDATION_ERROR` : un champ manque ou est invalide (`details` les nomme ;
+            `sector` doit être une valeur de la liste), le corps n'est pas du multipart,
+            ou le commerce existe déjà (même SIRET, ou, avec une clé du réel, même e-mail
+            ou même téléphone).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `merchants:write` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: '`PAYLOAD_TOO_LARGE` : le logo dépasse 10 Mo.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`MERCHANT_SIRET_INVALID` : le SIRET n''a pas 14 chiffres ou sa clé de contrôle est fausse. Rien n''est écrit.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      summary: Merchants du partenaire
+      operationId: listMerchants
+      description: |
+        Liste les merchants pour lesquels ce partenaire a pousse des receipts.
+        Inclut le nombre de receipts et la date du dernier.
+
+        Les commerces sont cloisonnes par environnement : avec une cle sandbox, la
+        liste ne porte que vos commerces d'essai (jamais partages avec un autre
+        editeur, jamais un commerce de production) ; avec une cle de production, que
+        vos commerces de production. Une cle sandbox ne lit ni ne modifie un commerce
+        de production, et inversement.
+      tags: [Merchants]
+      responses:
+        '200':
+          description: Liste des merchants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Merchant'
+
+  /partner/webhooks:
+    get:
+      summary: Liste des webhooks configures
+      operationId: listWebhooks
+      description: |
+        En PRODUCTION : tous vos endpoints. En SANDBOX (cle sandbox, ou portail
+        en mode sandbox) : uniquement vos endpoints sandbox.
+      tags: [Webhooks]
+      responses:
+        '200':
+          description: Webhooks du partenaire
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookEndpoint'
+    post:
+      summary: Creer un webhook
+      operationId: createWebhook
+      description: |
+        Cree un nouveau webhook endpoint. Un secret HMAC-SHA256 est genere
+        automatiquement pour la verification de signature.
+
+        **Verification de signature (format facon Stripe, anti-rejeu)** :
+        Le header `X-iTick-Signature` vaut `t=<unix>,v1=<hmac>` ou
+        `hmac = HMAC-SHA256("<t>.<rawBody>", secret)`.
+        1. Extraire `t` et `v1` du header.
+        2. Recalculer `HMAC-SHA256(t + "." + rawBody, secret)` et comparer a `v1`
+           (comparaison a temps constant).
+        3. Rejeter si `now - t` depasse votre tolerance (ex. 5 min) — protege du rejeu.
+
+        **En-tetes envoyes a CHAQUE livraison** (y compris le ping de test) :
+
+        | En-tete | Contenu |
+        |---|---|
+        | `X-iTick-Signature` | `t=<unix>,v1=<hmac>` — voir ci-dessus |
+        | `X-iTick-Event` | Nom de l'evenement (ex. `receipt.created`) |
+        | `X-iTick-EventId` | Identifiant de l'evenement — STABLE a travers les rejeux : c'est votre cle d'idempotence |
+        | `X-iTick-Delivery` | Identifiant unique de CETTE tentative de livraison (change a chaque rejeu) |
+        | `X-iTick-Retry` | Numero de tentative : `0` au premier envoi, puis +1 a chaque nouvelle tentative (renvoi automatique ou rejeu) |
+        | `X-iTick-Environment` | `sandbox` ou `production`. ⚠️ ABSENT sur les endpoints anterieurs a WH-06 : traitez son absence comme `production` |
+
+        **Environnements** : l'endpoint herite de l'environnement de la requete
+        (cle API sandbox → endpoint sandbox, cle production → endpoint
+        production ; portail en mode sandbox, c'est-a-dire avec l'en-tete
+        `X-iTick-Environment: sandbox` → endpoint sandbox, meme si votre compte
+        est valide pour la production). Declarez UN
+        endpoint PAR environnement pour continuer a tester en sandbox une fois
+        en production. Chaque livraison porte le header `X-iTick-Environment`
+        et le champ `environment` du payload.
+      tags: [Webhooks]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  example: https://example.com/webhooks/itick
+                events:
+                  type: array
+                  description: 'Pour un POS, abonnez-vous au moins à `receipt.assigned` : c''est lui qui confirme que le ticket a atteint le coffre d''un vrai client.'
+                  items:
+                    type: string
+                    enum: [receipt.created, receipt.updated, receipt.deleted, receipt.assigned]
+                    description: >-
+                      `receipt.updated` et `receipt.deleted` sont DEPRECIES depuis le
+                      16/11/2026 : acceptes, jamais emis (voir WebhookEndpoint.events).
+      responses:
+        '201':
+          description: Webhook cree (le secret est retourne une seule fois)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/WebhookEndpoint'
+                  - type: object
+                    properties:
+                      secret:
+                        type: string
+                        description: "Secret HMAC-SHA256 (conservez-le, il ne sera plus affiche)"
+        '400':
+          description: >-
+            Donnees refusees. `VALIDATION_ERROR` (`url` ou `events` manquants, evenement inconnu : `details`
+            le dit, `validEvents` liste les evenements permis) ou `WEBHOOK_URL_INVALID` (adresse refusee : elle
+            doit etre une adresse web sure qui se resout en adresse publique ; la raison est dans `details`).
+
+  /partner/webhooks/{id}:
+    put:
+      summary: Modifier un webhook
+      operationId: updateWebhook
+      description: |
+        Apres 5 echecs de livraison consecutifs, l'endpoint est desactive
+        automatiquement (active=false) et les evenements partent en dead_letter.
+        `{"active": true}` sur un endpoint desactive le REACTIVE et remet son
+        compteur d'echecs a zero. Sequence de reprise apres un incident :
+        1. `PUT /partner/webhooks/{id}` avec `{"active": true}` — retablit le
+           flux temps reel ;
+        2. rejouez chaque evenement `dead_letter` via
+           `POST /partner/webhooks/events/{eventId}/replay` — sinon les
+           evenements de la fenetre de panne ne seront jamais relivres.
+        (Le replay d'un evenement dead_letter reactive de lui-meme l'endpoint
+        si necessaire.)
+      tags: [Webhooks]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  format: uri
+                events:
+                  type: array
+                  items:
+                    type: string
+                    enum: [receipt.created, receipt.updated, receipt.deleted, receipt.assigned]
+                    description: >-
+                      `receipt.updated` et `receipt.deleted` sont DEPRECIES depuis le
+                      16/11/2026 : acceptes, jamais emis (voir WebhookEndpoint.events).
+                active:
+                  type: boolean
+      responses:
+        '200':
+          description: Webhook mis a jour
+        '404':
+          description: Webhook non trouve (ou, en sandbox, endpoint de production — meme reponse que l'endpoint d'un autre editeur)
+    delete:
+      summary: Supprimer un webhook
+      operationId: deleteWebhook
+      tags: [Webhooks]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Webhook supprime
+        '404':
+          description: Webhook non trouve (ou, en sandbox, endpoint de production — meme reponse que l'endpoint d'un autre editeur)
+
+  /partner/webhooks/events:
+    get:
+      operationId: listWebhookEvents
+      summary: Journal des livraisons webhook
+      description: >-
+        Historique pagine des evenements webhook du partenaire (statut,
+        tentatives, statut HTTP et cause du dernier echec, payload).
+        En SANDBOX (cle sandbox, ou portail en mode sandbox), seuls les
+        evenements de vos endpoints sandbox sont rendus ; `total` et les pages
+        les comptent seuls. En production : tous vos evenements.
+      tags: [Webhooks]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: perPage
+          in: query
+          description: Une valeur illisible, nulle ou negative rend la valeur par defaut (20) ; au-dela de 100, 100 (precise le 2026-10-10).
+          schema: { type: integer, default: 20, maximum: 100 }
+      responses:
+        '200':
+          description: Journal pagine
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookEventLog'
+                  total:
+                    type: integer
+
+  /partner/webhooks/events/{eventId}:
+    get:
+      operationId: getWebhookEvent
+      summary: Detail d'un evenement webhook
+      description: >-
+        En SANDBOX, un evenement d'un endpoint de production repond `404`,
+        comme l'evenement d'un autre editeur.
+      tags: [Webhooks]
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Evenement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEventLog'
+        '404':
+          description: Evenement non trouve
+
+  /partner/webhooks/events/{eventId}/replay:
+    post:
+      operationId: replayWebhookEvent
+      summary: Rejouer un evenement failed ou dead_letter
+      description: |
+        Relivre l'evenement a son endpoint. C'est L'ACTION DE REPRISE apres un
+        incident : si l'endpoint a ete desactive automatiquement (5 echecs),
+        le replay le reactive et remet son compteur d'echecs a zero avant de
+        relivrer. Environ 3 replays maximum par evenement (garde anti-boucle).
+
+        **En SANDBOX** (cle sandbox, ou portail en mode sandbox) : seuls les
+        evenements de vos endpoints sandbox sont rejouables. Un evenement d'un
+        endpoint de production repond `404` « Event not found » AVANT toute
+        autre verification : jamais un `409` ou un `429`, qui reveleraient
+        qu'un evenement de production existe ; rien n'est ecrit ni envoye.
+      tags: [Webhooks]
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '202':
+          description: Replay lance
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: replaying
+        '404':
+          description: Evenement non trouve
+        '409':
+          description: Deja livre, ou livraison en cours
+        '410':
+          description: Endpoint supprime (recreez un webhook)
+        '429':
+          description: Nombre maximum de replays atteint
+
+  /partner/health:
+    get:
+      operationId: partnerHealthCheck
+      summary: Ping de sante — valide l'etape « Ping de sante » de la checklist
+      description: |
+        Sonde de connectivite authentifiee. C'est le PREMIER appel du parcours
+        d'integration : il valide l'etape `healthCheck` de la checklist
+        d'onboarding.
+
+        ⚠️ L'etape n'est cochee QU'EN SANDBOX. Appelez cette route avec une cle
+        `itick_sandbox_…`, ou depuis le portail avec un JWT portant l'en-tete
+        `X-iTick-Environment: sandbox`. Avec une cle de production, la route
+        repond bien `200` mais ne coche rien.
+      tags: [Onboarding]
+      responses:
+        '200':
+          description: Service joignable ; en sandbox, l'etape « Ping de sante » est cochee.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  providerId:
+                    type: string
+                  environment:
+                    type: string
+                    enum: [sandbox, production]
+                  timestamp:
+                    type: string
+                    format: date-time
+        '401':
+          description: Cle API absente ou invalide
+
+  /partner/onboarding:
+    get:
+      operationId: getOnboardingChecklist
+      summary: Checklist d'onboarding et score de preparation
+      description: |
+        Etat detaille des six etapes a valider avant le passage en production,
+        et le `readinessScore` (0 a 100 %) qui en decoule. C'est la route a
+        interroger pour savoir OU vous en etes.
+
+        Les six etapes et l'appel EXACT qui valide chacune :
+
+        | Etape | Appel qui la valide |
+        |---|---|
+        | `healthCheck` | `GET /partner/health` |
+        | `merchantCreated` | `POST /receipts/providers` ou `POST /receipts/providers/batch` en mode structure (le depot structure cree ou retrouve le commerce par son SIRET et valide aussi cette etape) |
+        | `receiptSent` | `POST /receipts/providers` |
+        | `webhookConfigured` | `POST /partner/webhooks` |
+        | `webhookDelivered` | `POST /partner/webhooks/{id}/test` (reponse 2xx exigee) |
+        | `qrTested` | `POST /partner/onboarding/verify-qr` |
+
+        ⚠️ Deux pieges verifies en conditions reelles :
+        - les six etapes ne se cochent QU'EN SANDBOX (cle `itick_sandbox_…`, ou
+          JWT + en-tete `X-iTick-Environment: sandbox`) ;
+        - `qrTested` n'est validee QUE par `POST /partner/onboarding/verify-qr`.
+          Generer un QR (`POST /partner/receipts/{id}/qr`, ou `generateQr: true`
+          a l'ingestion) et visiter l'URL de reclamation ne cochent RIEN.
+      tags: [Onboarding]
+      responses:
+        '200':
+          description: Checklist et score courants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  providerId:
+                    type: string
+                  status:
+                    type: string
+                    enum: [sandbox_active, ready, prod_requested, active_prod, rejected]
+                  readinessScore:
+                    type: integer
+                    description: Pourcentage de completion (6 etapes ; 5/6 = 83).
+                    example: 83
+                  checklist:
+                    type: object
+                    properties:
+                      healthCheck:
+                        $ref: '#/components/schemas/ChecklistStep'
+                      merchantCreated:
+                        $ref: '#/components/schemas/ChecklistStep'
+                      receiptSent:
+                        $ref: '#/components/schemas/ChecklistStep'
+                      webhookConfigured:
+                        $ref: '#/components/schemas/ChecklistStep'
+                      webhookDelivered:
+                        $ref: '#/components/schemas/ChecklistStep'
+                      qrTested:
+                        $ref: '#/components/schemas/ChecklistStep'
+                  prodRequestedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  prodApprovedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  prodRejectedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  rejectionReason:
+                    type: string
+                    nullable: true
+                  badgeGrantedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+        '404':
+          description: Aucun dossier d'onboarding pour ce partenaire
+
+  /partner/onboarding/verify-qr:
+    post:
+      operationId: verifyOnboardingQr
+      summary: Verifier un QR — SEUL validateur de l'etape « QR teste »
+      description: |
+        Vous decodez un QR code emis par ITICK et nous renvoyez sa charge utile
+        pour verification. C'est le SEUL appel qui valide l'etape `qrTested` de
+        la checklist.
+
+        ⚠️ Ni `POST /partner/receipts/{id}/qr`, ni `generateQr: true` a
+        l'ingestion, ni la visite de l'URL de reclamation ne cochent cette
+        etape : ils produisent le QR, ils ne prouvent pas que vous savez le
+        LIRE. Cette route l'exige.
+
+        ⚠️ L'image du QR contient une ADRESSE WEB (le lien de reclamation), pas un
+        JSON : lire l'image donne cette adresse, et cet appel ne la lit pas. Il
+        attend `qrPayload`, une CHAINE contenant du JSON que votre application
+        construit a partir du recu, porteuse d'au moins
+        `receiptId`. Le reçu doit appartenir a votre compte ET au meme
+        environnement que votre cle.
+
+        ⚠️ Comme les cinq autres, l'etape n'est cochee QU'EN SANDBOX : en
+        production la reponse est `200 verified: true`, mais rien n'est coche.
+      tags: [Onboarding]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qrPayload]
+              properties:
+                qrPayload:
+                  type: string
+                  description: Charge utile du QR, sous forme de chaine JSON contenant `receiptId`.
+            examples:
+              payload d'un recu sandbox:
+                value:
+                  qrPayload: '{"receiptId":"3f2b1c44-0e6a-4b8d-9f31-8c2a77d51e90"}'
+      responses:
+        '200':
+          description: QR verifie ; en sandbox, l'etape « QR teste » est cochee.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verified:
+                    type: boolean
+                  receiptId:
+                    type: string
+                  readinessScore:
+                    type: integer
+                    example: 100
+                  status:
+                    type: string
+                    nullable: true
+        '400':
+          description: >-
+            `qrPayload` absent, non parsable en JSON, ou sans `receiptId`.
+        '404':
+          description: Recu introuvable, ou n'appartenant pas a ce partenaire (ou a un autre environnement).
+
+  /partner/onboarding/request-prod:
+    post:
+      operationId: requestProductionAccess
+      summary: Demande d'acces a la production (validee par ITICK)
+      description: |
+        Enregistre votre demande d'acces a la production quand TROIS conditions
+        sont reunies :
+        1. checklist a 100 % (les six etapes cochees) ;
+        2. au moins un reçu reellement pousse en SANDBOX via l'API ;
+        3. au moins une livraison de webhook reussie (livraison reelle, ou ping
+           de test repondu en 2xx).
+
+        ITICK valide chaque editeur avant d'ouvrir la production. En cas de
+        succes, la reponse est `202` : le dossier passe au statut
+        `prod_requested` et AUCUNE cle n'est renvoyee. L'etat de votre demande
+        s'affiche dans votre portail ; une fois la production validee par ITICK
+        (statut `active_prod`), vous creez votre cle de production depuis le
+        portail partenaire.
+
+        En cas de refus, le `400` porte `details[]` : chaque condition
+        manquante y est nommee EN FRANÇAIS avec l'appel exact qui la valide.
+      tags: [Onboarding]
+      responses:
+        '202':
+          description: Demande de production enregistree ; aucune cle renvoyee, ITICK valide l'editeur.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  status:
+                    type: string
+                    example: prod_requested
+        '400':
+          description: >-
+            Conditions non reunies. `details[]` nomme chaque etape manquante et
+            l'appel qui la valide.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: Bad Request
+                  message:
+                    type: string
+                  details:
+                    type: array
+                    items:
+                      type: string
+              examples:
+                checklist incomplete (83 %):
+                  value:
+                    error: CHECKLIST_INCOMPLETE
+                    message: Les étapes avant le réel ne sont pas toutes faites.
+                    requestId: req_0123456789abcdef01234567
+                    docUrl: https://itick.fr/partenaires/documentation/erreurs/checklist-incomplete
+                    details:
+                      - Le score de préparation doit atteindre 100 % (actuellement 83 %).
+                      - >-
+                        Étape « QR testé » (qrTested) non validée : POST
+                        /partner/onboarding/verify-qr avec le corps
+                        {"qrPayload":"{\"receiptId\":\"<id d'un reçu sandbox>\"}"}.
+                      - >-
+                        Rappel : les six étapes ne se valident qu'en sandbox —
+                        utilisez une clé « itick_sandbox_… », ou un JWT portant
+                        l'en-tête « X-iTick-Environment: sandbox ».
+        '404':
+          description: Aucun dossier d'onboarding pour ce partenaire
+        '409':
+          description: Demande de production deja enregistree, ou production deja accordee
+
+  /partner/webhooks/{id}/test:
+    post:
+      operationId: testWebhookEndpoint
+      summary: Ping de test — valide l'etape « Webhook livre »
+      description: |
+        Envoie un evenement `test.ping` a votre endpoint. C'est l'appel exige
+        par l'etape `webhookDelivered` de la checklist.
+
+        ⚠️ L'etape n'est cochee QUE si votre endpoint repond reellement 2xx :
+        la reponse `200` ci-dessous decrit le RESULTAT du ping, pas son succes.
+        Lisez `success` — un ping en echec renvoie lui aussi `200`, avec
+        `success: false`.
+
+        En SANDBOX (cle sandbox, ou portail en mode sandbox), seul un endpoint
+        sandbox peut etre pingue : un endpoint de production repond `404`,
+        sans aucun envoi.
+      tags: [Webhooks]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Resultat du ping (succes OU echec — lisez `success`).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  endpointId:
+                    type: string
+                  url:
+                    type: string
+                  success:
+                    type: boolean
+                    description: true si l'endpoint a repondu 2xx — c'est ce qui coche l'etape.
+                  httpStatus:
+                    type: integer
+                    nullable: true
+                  durationMs:
+                    type: integer
+                    nullable: true
+                  error:
+                    type: string
+                    nullable: true
+        '404':
+          description: Endpoint introuvable ou n'appartenant pas a ce partenaire
+
+  /partner/receipts/{id}/facturx:
+    get:
+      summary: Télécharger le Factur-X d'un reçu
+      operationId: getReceiptFacturX
+      description: |
+        Rend le Factur-X du reçu (norme EN 16931) en deux morceaux : le PDF en
+        base64 (`pdf`) et le XML (`xml`). L'acheteur porté par le document est
+        celui que votre caisse a déposé, jamais celui du compte du client.
+
+        **Droit demandé** : `receipts:read`.
+
+        Si les trois montants du reçu ne s'accordent pas (`totalHt` + `totalVat`
+        différent de `totalTtc` au centime), la route répond `422 MONTANTS_INCOHERENTS` :
+        corrigez le reçu avec `PATCH /partner/receipts/{id}` (tant qu'il n'est pas réclamé).
+
+        **Essai (sandbox) et réel** : une clé d'essai lit seulement les reçus
+        d'essai, une clé du réel seulement ceux du réel ; l'autre environnement
+        répond `404 NOT_FOUND`.
+      tags: [Receipts]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Le Factur-X du reçu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacturXResult'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `receipts:read` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : reçu inconnu, d''un autre éditeur, ou de l''autre environnement.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`MONTANTS_INCOHERENTS` : les montants du reçu ne s''accordent pas, le Factur-X n''est pas émis.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /partner/merchants/{id}:
+    get:
+      summary: Lire un commerce
+      operationId: getMerchant
+      description: |
+        Rend la fiche d'un de vos commerces.
+
+        **Droit demandé** : `merchants:read`.
+
+        **Essai (sandbox) et réel** : une clé d'essai ne lit que vos commerces
+        d'essai, une clé du réel que vos commerces du réel. Un commerce de
+        l'autre environnement, ou d'un autre éditeur, répond `404 NOT_FOUND`
+        (la réponse ne dit pas qu'il existe).
+      tags: [Merchants]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: La fiche du commerce.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerMerchant'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `merchants:read` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : commerce inconnu, d''un autre éditeur, ou de l''autre environnement.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      summary: Modifier un commerce
+      operationId: updateMerchant
+      description: |
+        Modifie l'adresse, le nom ou l'état d'un de vos commerces, et son logo si
+        vous joignez un fichier. Le corps est envoyé en **multipart/form-data**.
+        Tous les champs sont facultatifs. L'e-mail, le téléphone, le SIRET et le
+        secteur ne se modifient pas par cette route.
+
+        **Droit demandé** : `merchants:write`.
+
+        **Essai (sandbox) et réel** : une clé d'essai ne modifie que vos commerces
+        d'essai, une clé du réel que vos commerces du réel ; l'autre environnement
+        répond `404 NOT_FOUND`.
+
+        Pour changer seulement le logo, voir `PATCH /partner/merchants/{id}/logo`.
+      tags: [Merchants]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MerchantUpdateForm'
+      responses:
+        '200':
+          description: Commerce modifié. La réponse est la fiche à jour.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerMerchant'
+        '400':
+          description: '`VALIDATION_ERROR` : un champ est invalide (`details` le nomme ; `status` doit valoir `active` ou `inactive`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `merchants:write` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : commerce inconnu, d''un autre éditeur, ou de l''autre environnement.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: '`PAYLOAD_TOO_LARGE` : le logo dépasse 10 Mo.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /partner/merchants/{id}/logo:
+    patch:
+      summary: Changer le logo d'un commerce
+      operationId: updateMerchantLogo
+      description: |
+        Remplace le logo d'un de vos commerces. Le corps est envoyé en
+        **multipart/form-data**, avec le fichier dans le champ `logo`
+        (JPEG, PNG ou WebP, 10 Mo au plus). Sans fichier valide, la réponse est
+        `400 VALIDATION_ERROR` (un fichier d'un autre type est ignoré, donc
+        compté comme absent).
+
+        **Droit demandé** : `merchants:write`.
+
+        **Essai (sandbox) et réel** : une clé d'essai ne modifie que vos commerces
+        d'essai, une clé du réel que vos commerces du réel ; l'autre environnement
+        répond `404 NOT_FOUND`.
+      tags: [Merchants]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MerchantLogoForm'
+      responses:
+        '200':
+          description: Logo remplacé.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantLogoResult'
+        '400':
+          description: '`VALIDATION_ERROR` : aucun fichier `logo` valide dans la requête.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `merchants:write` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : commerce inconnu, d''un autre éditeur, ou de l''autre environnement.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: '`PAYLOAD_TOO_LARGE` : le logo dépasse 10 Mo.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /partner/api-keys:
+    get:
+      summary: Lister vos clés d'API
+      operationId: listApiKeys
+      description: |
+        Liste les clés d'API de votre compte éditeur, avec pour chacune son
+        préfixe (les 12 premiers signes, pour la reconnaître), son nom, ses droits,
+        son environnement, son état (`active`), sa date d'expiration, sa dernière
+        utilisation et sa date de révocation. La clé complète et son empreinte ne
+        sont jamais rendues.
+
+        **Droit demandé** : `api-keys:manage`. Ce droit n'est pas dans les droits
+        par défaut d'une clé : une clé ne l'a que si on le lui a donné. La session
+        du portail développeurs y a accès.
+
+        **Essai (sandbox) et réel** : la liste montre toutes vos clés, d'essai et du
+        réel, quelle que soit la clé qui appelle (elle ne contient aucun secret).
+      tags: [API Keys]
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Vos clés d'API.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyList'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `api-keys:manage` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Créer une clé d'API
+      operationId: createApiKey
+      description: |
+        Crée une nouvelle clé d'API. **La clé complète (`key`) n'est montrée qu'une
+        seule fois, dans cette réponse** : ITICK n'en garde que l'empreinte et ne
+        peut plus la redonner. Copiez-la tout de suite.
+
+        **Droit demandé** : `api-keys:manage` (droit qui n'est pas dans les droits par
+        défaut d'une clé ; la session du portail développeurs l'a).
+
+        Le corps est un objet JSON dont tous les champs sont facultatifs, mais le
+        corps ne doit pas être vide : envoyez au moins un champ, par exemple
+        `{"environment": "sandbox"}`.
+        - `label` : un nom, 128 caractères au plus ;
+        - `scopes` : les droits de la nouvelle clé (32 au plus, de 1 à 64 caractères
+          chacun). Sans `scopes`, la clé reçoit les droits par défaut : `receipts:read`,
+          `receipts:write`, `merchants:read`, `merchants:write`, `merchants:manage`,
+          `webhooks:manage`, `onboarding:read`, `analytics:read`, `billing-identity:read` ;
+        - `environment` : `sandbox` ou `production` (défaut `production`).
+
+        **Une clé ne peut pas faire plus qu'elle ne peut.**
+        - Elle ne peut pas créer une clé qui a plus de droits qu'elle :
+          `403 API_KEY_SCOPE_ESCALATION`. Précisez `scopes`, au plus ceux de la clé
+          qui appelle.
+        - Une clé d'essai ne peut pas créer une clé du réel :
+          `403 API_KEY_ENVIRONMENT_ESCALATION`. Elle ne crée que des clés d'essai.
+          Une clé du réel s'obtient depuis le portail développeurs.
+
+        **Essai (sandbox) et réel** : une clé d'essai se crée librement. Une clé du
+        réel ne se crée que si ITICK a validé votre accès au réel (demande faite
+        par `POST /partner/onboarding/request-prod`, puis validée par ITICK) ; sinon
+        `403 ONBOARDING_NOT_COMPLETED`. La clé d'essai commence par `itick_sandbox_`.
+      tags: [API Keys]
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyCreateRequest'
+            examples:
+              clé d'essai:
+                value:
+                  label: 'Caisse du magasin, essai'
+                  environment: sandbox
+      responses:
+        '201':
+          description: Clé créée. Le champ `key` est la clé complète, montrée cette seule fois.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyCreated'
+        '400':
+          description: '`INVALID_ENVIRONMENT` (ni `sandbox` ni `production`), `INVALID_SCOPES` (liste mal formée) ou `INVALID_LABEL` (nom trop long ou pas du texte).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: |
+            L'un de : `INSUFFICIENT_SCOPE` (la clé n'a pas `api-keys:manage`),
+            `API_KEY_SCOPE_ESCALATION` (droits demandés au-delà de ceux de la clé
+            qui appelle), `API_KEY_ENVIRONMENT_ESCALATION` (clé d'essai qui demande
+            une clé du réel), `ONBOARDING_NOT_COMPLETED` (accès au réel pas encore
+            validé par ITICK), `PROVIDER_SUSPENDED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /partner/api-keys/{keyId}:
+    delete:
+      summary: Révoquer une clé d'API
+      operationId: revokeApiKey
+      description: |
+        Révoque une de vos clés d'API. La réponse est `204`, sans corps.
+
+        **Droit demandé** : `api-keys:manage`.
+
+        **Ce que fait la révocation** : la clé n'est plus acceptée à partir de
+        l'appel (`401 API_KEY_INVALID`), et elle ne pourra plus être renouvelée
+        (`POST /partner/api-keys/{keyId}/rotate` répond alors `409 API_KEY_REVOKED`).
+        Une clé révoquée ne revient pas : créez-en une nouvelle. Révoquer une clé
+        déjà révoquée répond encore `204`, et sa date de révocation n'est pas changée.
+
+        **Essai (sandbox) et réel** : une clé d'essai ne peut révoquer que des clés
+        d'essai ; viser une clé du réel répond `403 API_KEY_ENVIRONMENT_ESCALATION`.
+        Une clé du réel, ou la session du portail, peut révoquer les deux sortes.
+        Une clé qui n'est pas la vôtre, ou qui n'existe pas, répond `404 NOT_FOUND`.
+      tags: [API Keys]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: keyId
+          in: path
+          required: true
+          description: Identifiant de la clé (champ `id` de `GET /partner/api-keys`), pas la clé elle-même.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Clé révoquée (ou déjà révoquée).
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: '`INSUFFICIENT_SCOPE` (pas le droit `api-keys:manage`), `API_KEY_ENVIRONMENT_ESCALATION` (clé d''essai qui vise une clé du réel) ou `PROVIDER_SUSPENDED`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : clé inconnue ou d''un autre éditeur.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /partner/api-keys/{keyId}/rotate:
+    post:
+      summary: Renouveler une clé d'API
+      operationId: rotateApiKey
+      description: |
+        Crée une clé neuve pour remplacer une clé active, et révoque l'ancienne dans
+        la même opération (deux renouvellements en même temps : un seul réussit,
+        l'autre reçoit `409 API_KEY_REVOKED`). **La clé complète (`key`) n'est
+        montrée qu'une seule fois, dans cette réponse.** Il n'y a pas de corps.
+
+        **Droit demandé** : `api-keys:manage`.
+
+        La clé neuve garde l'environnement et les droits de l'ancienne, et son nom
+        reçoit le suffixe ` (rotated)` (une seule fois, même après plusieurs
+        renouvellements). `revokedKeyId` rappelle l'identifiant de l'ancienne clé.
+
+        **Une clé ne peut pas faire plus qu'elle ne peut.**
+        - Elle ne peut pas renouveler une clé qui a plus de droits qu'elle :
+          `403 API_KEY_SCOPE_ESCALATION`.
+        - Une clé d'essai ne renouvelle que des clés d'essai ; viser une clé du réel
+          répond `403 API_KEY_ENVIRONMENT_ESCALATION` (renouvelez-la depuis le portail).
+
+        **Révocation** : une clé déjà révoquée ne se renouvelle pas
+        (`409 API_KEY_REVOKED`) ; créez-en une nouvelle avec `POST /partner/api-keys`.
+        Une clé qui n'est pas la vôtre, ou qui n'existe pas, répond `404 NOT_FOUND`.
+      tags: [API Keys]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: keyId
+          in: path
+          required: true
+          description: Identifiant de la clé à renouveler (champ `id` de `GET /partner/api-keys`), pas la clé elle-même.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Clé neuve créée, ancienne clé révoquée. Le champ `key` est la clé complète, montrée cette seule fois.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyRotated'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: '`INSUFFICIENT_SCOPE` (pas le droit `api-keys:manage`), `API_KEY_SCOPE_ESCALATION`, `API_KEY_ENVIRONMENT_ESCALATION` ou `PROVIDER_SUSPENDED`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: '`NOT_FOUND` : clé inconnue ou d''un autre éditeur.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`API_KEY_REVOKED` (la clé est déjà révoquée) ou `INVALID_ENVIRONMENT` (la clé n''a pas d''environnement valide : révoquez-la puis créez-en une nouvelle).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /partner/analytics:
+    get:
+      summary: Statistiques d'usage par mois
+      operationId: listPartnerAnalytics
+      description: |
+        Rend vos statistiques d'usage, un enregistrement par mois : nombre de reçus,
+        de QR scannés, de livraisons de webhook réussies et en échec, et de commerces
+        distincts. Par défaut les 12 derniers mois enregistrés ; `limit` en demande
+        jusqu'à 24 (une valeur illisible, nulle ou négative rend 12, au-delà de 24
+        rend 24).
+
+        **Droit demandé** : `analytics:read`.
+      tags: [Analytics]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 12
+            maximum: 24
+      responses:
+        '200':
+          description: Les statistiques, mois par mois (le plus récent d'abord).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerAnalyticsList'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `analytics:read` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /partner/analytics/{period}:
+    get:
+      summary: Statistiques d'usage d'un mois
+      operationId: getPartnerAnalyticsByPeriod
+      description: |
+        Rend vos statistiques d'usage pour un mois, au format `AAAA-MM`
+        (par exemple `2026-11`). Un mois sans enregistrement répond `200` avec
+        tous les compteurs à zéro, pas `404`.
+
+        **Droit demandé** : `analytics:read`.
+      tags: [Analytics]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: period
+          in: path
+          required: true
+          description: Le mois, au format `AAAA-MM`.
+          schema:
+            type: string
+            pattern: '^[0-9]{4}-[0-9]{2}$'
+            example: '2026-11'
+      responses:
+        '200':
+          description: Les statistiques du mois (compteurs à zéro si le mois n'a pas d'enregistrement).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerAnalyticsPeriod'
+        '400':
+          description: '`VALIDATION_ERROR` : `period` n''est pas au format `AAAA-MM`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Clé absente, invalide ou expirée (`API_KEY_MISSING`, `API_KEY_INVALID`, `API_KEY_EXPIRED`, `TOKEN_INVALID`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: La clé ne porte pas le droit `analytics:read` (`INSUFFICIENT_SCOPE`), ou l'éditeur est suspendu (`PROVIDER_SUSPENDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '`RATE_LIMIT_EXCEEDED` : trop d''appels (voir `Retry-After`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+tags:
+  - name: Onboarding
+    description: Parcours d'integration — checklist, verification QR et passage en production
+  - name: Ingestion
+    description: Envoi des tickets/reçus vers ITICK (mode structuré ; document seul hors intégration de caisse)
+  - name: Receipts
+    description: Acces aux receipts
+  - name: Certificates
+    description: Jetons d'horodatage RFC3161
+  - name: Audit
+    description: Piste d'Audit Fiable (PAF)
+  - name: Merchants
+    description: Merchants
+  - name: QR Codes
+    description: Génération de QR codes pour receipts (standard et thermal POS)
+  - name: API Keys
+    description: Cles d'API du partenaire (creer, lister, renouveler, revoquer)
+  - name: Analytics
+    description: Statistiques de depot du partenaire
+  - name: Webhooks
+    description: Notifications en temps reel

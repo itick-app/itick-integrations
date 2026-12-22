@@ -7,8 +7,8 @@ SDK Node pour **pousser des reçus vers ITICK**. ITICK reçoit vos tickets et
 factures, les horodate (RFC3161, parfois en différé), les inscrit dans la piste
 d'audit et les route vers le bon utilisateur final.
 
-Zéro dépendance (`fetch` natif). TypeScript inclus : les types sont écrits à la
-main d'après le contrat public.
+Zéro dépendance (`fetch` natif). TypeScript inclus : les types sont vérifiés
+contre le contrat public (voir « Les types et le contrat »).
 
 Documentation de référence : [guide d'intégration](https://itick.fr/partenaires/documentation) ·
 [Swagger public](https://api.itick.fr/itick/partner/docs) ·
@@ -161,8 +161,9 @@ await itick.pushDocument(readFileSync('ticket.pdf'), {
 await itick.pushReceipt({ documentPdf: '<base64…>', customerEmail: 'client@example.com' });
 ```
 
-Indices facultatifs en mode document : `merchantName`, `date`, `totalTtc`,
-`externalId`, `generateQr`, `operatorId`. Document illisible → `422
+Indices facultatifs en mode document : `merchantSiret`, `merchantName`,
+`merchantEmail`, `merchantPhone`, `date`, `totalTtc`, `externalId`,
+`generateQr`, `operatorId`. Document illisible → `422
 DOCUMENT_UNREADABLE` (`receiptId` présent sur l'erreur si `totalTtc` a permis
 un brouillon).
 
@@ -325,6 +326,22 @@ contenant un caractère intransmissible dans un en-tête HTTP.
   reste borné, et un extrait de 256 caractères est isolé sur
   `ItickIngestError.rawBody` — une page d'erreur d'infrastructure ne se déverse
   pas dans vos logs.
+
+## Les types et le contrat
+
+Une copie du contrat public est dans
+[`contrat/partner-api.openapi.yml`](contrat/partner-api.openapi.yml). Ses types
+sont générés dans `src/contrat.gen.ts` ; `src/contrat.verif.ts` vérifie à la
+compilation que les types du kit les suivent, et y écrit les écarts voulus.
+
+Après une mise à jour de la copie, régénérez depuis `sdk-node` :
+
+```bash
+npx -y openapi-typescript@7.13.0 contrat/partner-api.openapi.yml -o src/contrat.gen.ts
+```
+
+Remettez ensuite l'en-tête de `src/contrat.gen.ts` avec l'empreinte sha256 de la
+copie : `src/contrat.test.ts` échoue tant qu'elle ne correspond pas.
 
 ## Développement
 
