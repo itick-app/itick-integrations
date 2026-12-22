@@ -38,8 +38,15 @@ const SOURCES = [
   'sdk-node/src/index.ts',
 ].map((nom) => ({ nom, texte: readFileSync(path.join(RACINE, nom), 'utf8') }));
 
-/** Le kit sert les caisses, à qui la gratuité est promise. Un fichier d'un autre public n'a pas à figurer ici. */
+/** Le kit sert les caisses, à qui la gratuité est promise. Seuls les fichiers qui en parlent figurent ici. */
 const FICHIERS_OU_LA_GRATUITE_EST_PERMISE = [
+  'README.md', // page d'accueil : l'intégration est gratuite pour les éditeurs de logiciels de caisse
+  'CHANGELOG.md', // note que la page d'accueil dit cette gratuité
+  'PUBLICATION.md', // liste de publication : options gratuites de GitHub, et gratuité de l'intégration
+];
+
+/** Les fichiers qui doivent être lus : sans eux, les règles passeraient à vide. */
+const FICHIERS_ATTENDUS = [
   'README.md',
   'CHANGELOG.md',
   'PUBLICATION.md',
@@ -86,7 +93,7 @@ function luhn(chiffres: string): boolean {
 
 test('rien ne promet : toutes les sources sont lues', () => {
   const noms = SOURCES.map((s) => s.nom);
-  for (const attendu of FICHIERS_OU_LA_GRATUITE_EST_PERMISE) {
+  for (const attendu of FICHIERS_ATTENDUS) {
     assert.ok(noms.includes(attendu), `${attendu} n'est pas lu`);
   }
   for (const { nom, texte } of SOURCES) assert.ok(texte.length > 200, `${nom} vide`);
@@ -99,6 +106,24 @@ test('rien ne promet : aucun montant', () => {
 test('rien ne promet : aucune gratuité hors des textes des caisses', () => {
   const ailleurs = SOURCES.filter((s) => !FICHIERS_OU_LA_GRATUITE_EST_PERMISE.includes(s.nom));
   aucune(fautes(/gratuit|aucuns? frais|sans frais|ne coûte rien/i, ailleurs), 'Gratuité promise hors des caisses :');
+});
+
+test('rien ne promet : jamais « infalsifiable »', () => {
+  aucune(fautes(/infalsifi/i), '« Infalsifiable » écrit dans un texte :');
+});
+
+test('rien ne promet : « plateforme agréée » seulement dans une phrase niée', () => {
+  const niee = /(?:\bne\s|\bn['’])[^.!?]*?\bpas\b[^.!?]*?plateformes? agréées?/gi;
+  // Une phrase par ligne : un retour à la ligne du Markdown ne coupe ni la négation ni l'expression.
+  const phrases = SOURCES.map(({ nom, texte }) => ({
+    nom,
+    texte: texte
+      .replace(/\s+/g, ' ')
+      .split(/(?<=[.!?]) /)
+      .map((phrase) => phrase.replace(niee, '(nié)'))
+      .join('\n'),
+  }));
+  aucune(fautes(/plateformes? agréées?/i, phrases), '« Plateforme agréée » affirmé :');
 });
 
 test('rien ne promet : aucun mot retiré', () => {
