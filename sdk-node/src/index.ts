@@ -13,8 +13,9 @@
  *   - document  : un document seul, lu par OCR (PDF/image) ; hors intégration de
  *     caisse, et pas un choix égal au précédent.
  *
- * Les types de ce fichier sont écrits à la main d'après le contrat public,
- * le schéma `PushReceiptRequest` de l'OpenAPI ITICK
+ * Les types de ce fichier sont écrits pour être commodes (une date accepte un
+ * objet `Date`) ET vérifiés à la compilation contre le contrat public
+ * (contrat.verif.ts), l'OpenAPI ITICK copié dans contrat/
  * (https://api.itick.fr/itick/partner/docs/spec.yml).
  *
  * Zéro dépendance : `fetch` natif (Node >= 20).
@@ -137,6 +138,7 @@ export interface StructuredReceipt extends ReceiptCommonFields {
 
   // --- EN16931 : acheteur / vendeur ---
   buyerName?: string;
+  /** SUSPENDU à l'ingestion : un SIRET/SIREN valide rend `422 BUYER_SIRET_ROUTING_SUSPENDED`. Ne pas l'envoyer. */
   buyerSiret?: string;
   buyerVatNumber?: string;
   buyerAddress?: Address;
@@ -221,6 +223,8 @@ export interface DocumentExtraction {
   date?: string;
   totalTtc?: number;
   confidence?: number;
+  /** Présent (`true`) seulement quand la lecture est simulée (clé sandbox). */
+  simulated?: true;
 }
 
 /** Détail d'une `400 VALIDATION_ERROR` : chemin complet du champ fautif. */
@@ -238,6 +242,8 @@ export interface PushResult {
   matched: boolean;
   /** Présent en mode document uniquement. */
   mode?: 'document';
+  /** Environnement dans lequel le reçu vient d'être écrit (celui de la clé API). */
+  environment?: 'sandbox' | 'production';
   /** Mode structuré uniquement (calculés par ITICK depuis `items`). */
   totals?: ReceiptTotals;
   /** Mode document uniquement. */
@@ -256,6 +262,8 @@ export interface BatchItemCreated {
   status: 'created';
   receiptId: string;
   invoiceNumber: string;
+  /** Environnement dans lequel le reçu vient d'être écrit. */
+  environment?: 'sandbox' | 'production';
   /** Posés uniquement sur les items en mode document. */
   mode?: 'document';
   matched?: boolean;
@@ -307,6 +315,18 @@ export interface ItickErrorBody {
   details?: unknown;
   existingReceiptId?: string;
   receiptId?: string;
+  /** Identifiant de la requête (en-tête `X-Request-Id`), à donner au support. */
+  requestId?: string;
+  /** La page de ce code d'erreur. */
+  docUrl?: string;
+  /** Secondes à attendre (429). */
+  retryAfter?: number;
+  /** Le droit que la clé devrait porter (403 `INSUFFICIENT_SCOPE`). */
+  scope?: string;
+  /** Même valeur que `error`, présent sur certaines routes. */
+  code?: string;
+  /** Les évènements d'alerte permis (400 sur les évènements). */
+  validEvents?: string[];
   /** Début du corps brut quand la réponse n'était pas du JSON (tronqué). */
   rawBody?: string;
 }
@@ -328,6 +348,10 @@ export class ItickIngestError extends Error {
   readonly existingReceiptId?: string;
   /** Présent sur un document illisible (422) qui a quand même créé un brouillon. */
   readonly receiptId?: string;
+  /** Identifiant de la requête (en-tête `X-Request-Id`) : à donner au support. */
+  readonly requestId?: string;
+  /** Adresse de la page qui explique ce code d'erreur. */
+  readonly docUrl?: string;
   /**
    * Début du corps brut, tronqué, quand la réponse n'était pas du JSON (page
    * d'erreur d'un proxy, portail captif…). Jamais dans `message` : il finirait
@@ -343,6 +367,8 @@ export class ItickIngestError extends Error {
     if (Array.isArray(body.details)) this.details = body.details as ValidationDetail[];
     if (body.existingReceiptId !== undefined) this.existingReceiptId = body.existingReceiptId;
     if (body.receiptId !== undefined) this.receiptId = body.receiptId;
+    if (typeof body.requestId === 'string') this.requestId = body.requestId;
+    if (typeof body.docUrl === 'string') this.docUrl = body.docUrl;
     if (body.rawBody !== undefined) this.rawBody = body.rawBody;
   }
 }

@@ -21,6 +21,10 @@ Tant que les paquets sont en `0.x`, une version mineure peut casser les types.
   rejouer, portée de `externalId` selon le mode.
 - Les types ne sont plus présentés comme le miroir du serveur : ils sont écrits
   à la main d'après le contrat public.
+- Les types sont maintenant vérifiés contre le contrat à la compilation. Ajoutés
+  d'après lui : `environment`, `extraction.simulated` et les champs du corps
+  d'erreur. `ItickIngestError` porte maintenant `requestId` et `docUrl`, à
+  donner au support.
 - La version annoncée par le SDK (`SDK_VERSION`, en-tête `User-Agent`) est
   alignée sur celle du paquet, 0.3.0.
 - Page d'accueil du dépôt : la gratuité de l'intégration est dite pour les
